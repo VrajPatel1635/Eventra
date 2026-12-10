@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+coverage/
+*.log
+*.bundle
+Event_Ticket_Booking_System_Incubyte_Assessment.pdf
