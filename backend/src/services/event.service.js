@@ -1,4 +1,5 @@
-import { ConflictError } from '../errors/AppError.js';
+import { ROLES } from '../constants/roles.js';
+import { ConflictError, NotFoundError } from '../errors/AppError.js';
 import * as defaultEventRepository from '../repositories/event.repository.js';
 import { normalizeEventCode } from '../repositories/event.repository.js';
 
@@ -50,8 +51,25 @@ export const createEventService = ({ eventRepository = defaultEventRepository } 
     }
   };
 
+  const listEvents = async ({ includePast = false, role } = {}) => {
+    // Only admins may inspect past events; non-admin callers always see upcoming events.
+    const shouldIncludePast = Boolean(includePast) && role === ROLES.ADMIN;
+    const events = await eventRepository.findEvents({ includePast: shouldIncludePast });
+    return events.map(toEventDto);
+  };
+
+  const getEventById = async (eventId) => {
+    const event = await eventRepository.findEventById(eventId);
+    if (!event) {
+      throw new NotFoundError('Event not found');
+    }
+    return toEventDto(event);
+  };
+
   return {
     createEvent,
+    listEvents,
+    getEventById,
   };
 };
 

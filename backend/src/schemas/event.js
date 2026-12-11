@@ -66,6 +66,30 @@ export const seatsAvailableField = z
   .int('Available seats must be a whole number')
   .min(0, 'Available seats cannot be negative');
 
+export const objectIdField = z
+  .string({ message: 'Valid ID is required' })
+  .trim()
+  .regex(/^[a-fA-F0-9]{24}$/, 'Invalid identifier format');
+
+export const objectIdParamSchema = z.object({
+  id: objectIdField,
+});
+
+const optionalBooleanQueryParam = z.preprocess((value) => {
+  if (value === undefined) return undefined;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') return true;
+    if (normalized === 'false') return false;
+  }
+  return value;
+}, z.boolean({ message: 'Must be true or false' }).optional());
+
+export const listEventsQuerySchema = z.object({
+  includePast: optionalBooleanQueryParam,
+});
+
 export const createEventSchema = z.object({
   eventCode: eventCodeField,
   name: eventNameField,
