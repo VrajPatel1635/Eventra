@@ -272,3 +272,194 @@ describe('Events API integration — GET /api/events & GET /api/events/:id', () 
   });
 });
 
+describe('Events API integration — GET /api/events/search', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createApp();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+  });
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  it('requires authentication (401) and is not shadowed by GET /api/events/:id', async () => {
+    const unauthRes = await request(app).get('/api/events/search');
+    expect(unauthRes.status).toBe(401);
+
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    await seedTestEvent({
+      eventCode: 'EVT-PAST',
+      dateTime: new Date(Date.now() - 86_400_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-UPCOMING-2',
+      dateTime: new Date(Date.now() + 172_800_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-UPCOMING-1',
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+
+    const res = await request(app)
+      .get('/api/events/search')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.events.map((e) => e.eventCode)).toEqual([
+      'EVT-UPCOMING-1',
+      'EVT-UPCOMING-2',
+    ]);
+  });
+
+  it('filters by name and venue case-insensitively while safely escaping regex special characters', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    await seedTestEvent({
+      eventCode: 'EVT-SPECIAL',
+      name: 'Synth (Live) [VIP] *2027*',
+      venue: 'Indigo Loft (Hall-A)',
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-OTHER',
+      name: 'Synth Live VIP 2027',
+      venue: 'Main Stadium',
+      dateTime: new Date(Date.now() + 172_800_000),
+    });
+
+    const nameRes = await request(app)
+      .get('/api/events/search')
+      .query({ name: '(live) [vip] *2027*' })
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(nameRes.status).toBe(200);
+    expect(nameRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-SPECIAL']);
+
+    const venueRes = await request(app)
+      .get('/api/events/search')
+      .query({ venue: 'indigo loft (hall' })
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(venueRes.status).toBe(200);
+    expect(venueRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-SPECIAL']);
+  });
+
+  it('filters by category, date range, price range, and combined criteria', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    const day10 = '2028-06-10T18:00:00.000Z';
+    const day15 = '2028-06-15T19:00:00.000Z';
+    const day25 = '2028-06-25T20:00:00.000Z';
+
+    await seedTestEvent({
+      eventCode: 'EVT-CON-CHEAP',
+      name: 'Indie Acoustic Night',
+      venue: 'Bengaluru Arena',
+      category: 'concert',
+      dateTime: day10,
+      ticketPrice: 400,
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-CON-MID',
+      name: 'Electronic Pulse',
+      venue: 'Bengaluru Dome',
+      category: 'concert',
+      dateTime: day15,
+      ticketPrice: 900,
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-CONF-MID',
+      name: 'JS Systems Conf',
+      venue: 'Bengaluru Convention',
+      category: 'conference',
+      dateTime: day15,
+      ticketPrice: 900,
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-CON-EXP',
+      name: 'Arena Rock Tour',
+      venue: 'Mumbai Stadium',
+      category: 'concert',
+      dateTime: day25,
+      ticketPrice: 2500,
+    });
+
+    const catRes = await request(app)
+      .get('/api/events/search')
+      .query({ category: 'Conference' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(catRes.status).toBe(200);
+    expect(catRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-CONF-MID']);
+
+    const dateRes = await request(app)
+      .get('/api/events/search')
+      .query({ startDate: '2028-06-15', endDate: '2028-06-15' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(dateRes.status).toBe(200);
+    expect(dateRes.body.events.map((e) => e.eventCode)).toEqual([
+      'EVT-CON-MID',
+      'EVT-CONF-MID',
+    ]);
+
+    const priceRes = await request(app)
+      .get('/api/events/search')
+      .query({ minPrice: '500', maxPrice: '1000' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(priceRes.status).toBe(200);
+    expect(priceRes.body.events.map((e) => e.eventCode)).toEqual([
+      'EVT-CON-MID',
+      'EVT-CONF-MID',
+    ]);
+
+    const combinedRes = await request(app)
+      .get('/api/events/search')
+      .query({ category: 'concert', venue: 'bengaluru', maxPrice: '800' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(combinedRes.status).toBe(200);
+    expect(combinedRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-CON-CHEAP']);
+  });
+
+  it('rejects invalid dates/prices, startDate > endDate, and minPrice > maxPrice with 400', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    const invalidQueries = [
+      { startDate: 'not-a-date' },
+      { endDate: 'invalid-date' },
+      { startDate: '2028-06-20', endDate: '2028-06-10' },
+      { minPrice: 'abc' },
+      { maxPrice: '-50' },
+      { minPrice: '1000', maxPrice: '500' },
+      { category: 'invalid-category' },
+    ];
+
+    for (const query of invalidQueries) {
+      const res = await request(app)
+        .get('/api/events/search')
+        .query(query)
+        .set('Authorization', `Bearer ${userToken}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('Validation failed');
+    }
+  });
+});
+

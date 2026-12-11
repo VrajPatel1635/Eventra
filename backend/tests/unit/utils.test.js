@@ -12,6 +12,7 @@ import {
   verifyAccessToken,
   verifyRefreshToken,
 } from '../../src/utils/jwt.js';
+import { escapeRegex } from '../../src/utils/regex.js';
 
 const TEST_ACCESS_SECRET = 'x'.repeat(64);
 const TEST_REFRESH_SECRET = 'y'.repeat(64);
@@ -115,6 +116,18 @@ describe('Cookie utilities', () => {
       path: '/api/auth',
     });
     expect(clearOptions).not.toHaveProperty('maxAge');
+  });
+});
+
+describe('Regex utilities', () => {
+  it('escapes regex metacharacters so user search strings match literally', () => {
+    const raw = 'Rock (Live) [VIP] *2027* + a?b^c$d{1}|e\\f.g';
+    const escaped = escapeRegex(raw);
+    const pattern = new RegExp(escaped, 'i');
+
+    expect(pattern.test(raw)).toBe(true);
+    expect(pattern.test('Rock Live VIP 2027')).toBe(false);
+    expect(escapeRegex('simple query')).toBe('simple query');
   });
 });
 

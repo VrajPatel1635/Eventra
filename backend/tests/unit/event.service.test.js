@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EVENT_CATEGORIES } from '../../src/constants/eventCategories.js';
 import { ROLES } from '../../src/constants/roles.js';
-import { ConflictError, NotFoundError } from '../../src/errors/AppError.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../src/errors/AppError.js';
+import { buildEventSearchFilter } from '../../src/repositories/event.repository.js';
 import { createEventService, toEventDto } from '../../src/services/event.service.js';
 
 const createMockEventRepository = () => ({
   findEventByCode: vi.fn().mockResolvedValue(null),
   findEvents: vi.fn().mockResolvedValue([]),
+  searchEvents: vi.fn().mockResolvedValue([]),
   findEventById: vi.fn().mockResolvedValue(null),
   createEvent: vi.fn(async (data) => ({
     _id: '507f1f77bcf86cd799439021',
@@ -182,6 +184,90 @@ describe('EventService.getEventById', () => {
     await expect(eventService.getEventById('507f1f77bcf86cd799439099')).rejects.toBeInstanceOf(
       NotFoundError
     );
+  });
+});
+
+describe('buildEventSearchFilter & EventService.searchEvents', () => {
+  it('defaults to upcoming events when no date range is provided and escapes regex chars', () => {
+    const now = new Date('2027-01-01T00:00:00.000Z');
+    const filter = buildEventSearchFilter(
+      {
+        name: 'Jazz (Live) [2027]*',
+        venue: 'Hall [A]',
+        category: 'Concert',
+        minPrice: 100,
+        maxPrice: 1000,
+      },
+      { now }
+    );
+
+    expect(filter).toEqual({
+      name: { $regex: 'Jazz \\(Live\\) \\[2027\\]\\*', $options: 'i' },
+      venue: { $regex: 'Hall \\[A\\]', $options: 'i' },
+      category: 'concert',
+      dateTime: { $gt: now },
+      ticketPrice: { $gte: 100, $lte: 1000 },
+    });
+  });
+
+  it('applies explicit startDate and endDate bounds when provided and ignores blank text filters', () => {
+    const startDate = new Date('2027-05-01T00:00:00.000Z');
+    const endDate = new Date('2027-05-31T23:59:59.999Z');
+
+    const filter = buildEventSearchFilter({
+      name: '   ',
+      venue: '',
+      startDate,
+      endDate,
+    });
+
+    expect(filter).toEqual({
+      dateTime: { $gte: startDate, $lte: endDate },
+    });
+  });
+
+  it('delegates search to repository and maps results to DTOs', async () => {
+    const eventRepository = createMockEventRepository();
+    eventRepository.searchEvents.mockResolvedValue([
+      {
+        _id: 'evt-search-1',
+        eventCode: 'EVT-99',
+        name: 'Synth Night',
+        venue: 'Loft',
+        category: EVENT_CATEGORIES.CONCERT,
+        dateTime: new Date('2027-06-15T19:00:00.000Z'),
+        ticketPrice: 500,
+        seatsAvailable: 20,
+      },
+    ]);
+    const eventService = createEventService({ eventRepository });
+
+    const results = await eventService.searchEvents({ category: 'concert', maxPrice: 600 });
+
+    expect(eventRepository.searchEvents).toHaveBeenCalledWith({
+      category: 'concert',
+      maxPrice: 600,
+    });
+    expect(results).toHaveLength(1);
+    expect(results[0].id).toBe('evt-search-1');
+  });
+
+  it('rejects inverted date or price ranges with BadRequestError', async () => {
+    const eventRepository = createMockEventRepository();
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.searchEvents({
+        startDate: new Date('2027-06-10T00:00:00.000Z'),
+        endDate: new Date('2027-06-01T00:00:00.000Z'),
+      })
+    ).rejects.toBeInstanceOf(BadRequestError);
+
+    await expect(
+      eventService.searchEvents({ minPrice: 1000, maxPrice: 500 })
+    ).rejects.toBeInstanceOf(BadRequestError);
+
+    expect(eventRepository.searchEvents).not.toHaveBeenCalled();
   });
 });
 
