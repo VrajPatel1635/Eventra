@@ -1,6 +1,7 @@
 import { ROLES } from '../../src/constants/roles.js';
 import { User } from '../../src/models/user.js';
 import { hashPassword } from '../../src/services/auth.service.js';
+import { signAccessToken } from '../../src/utils/jwt.js';
 
 export const buildRegisterPayload = (overrides = {}) => ({
   name: 'Alice Walker',
@@ -12,6 +13,17 @@ export const buildRegisterPayload = (overrides = {}) => ({
 export const buildLoginPayload = (overrides = {}) => ({
   email: 'alice@example.com',
   password: 'Password123!',
+  ...overrides,
+});
+
+export const buildEventPayload = (overrides = {}) => ({
+  eventCode: 'EVT-101',
+  name: 'Midnight Synth Live',
+  venue: 'Indiranagar Loft, Bengaluru',
+  category: 'concert',
+  dateTime: '2027-06-15T19:30:00.000Z',
+  ticketPrice: 1499,
+  seatsAvailable: 120,
   ...overrides,
 });
 
@@ -30,6 +42,12 @@ export const seedTestUser = async ({
   });
 
   return { user, plainPassword: password };
+};
+
+export const seedAuthenticatedUser = async (overrides = {}) => {
+  const { user, plainPassword } = await seedTestUser(overrides);
+  const accessToken = signAccessToken({ sub: String(user._id), role: user.role });
+  return { user, plainPassword, accessToken };
 };
 
 export const extractCookieMap = (setCookieHeaders = []) => {
