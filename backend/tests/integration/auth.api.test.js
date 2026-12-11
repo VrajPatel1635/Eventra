@@ -12,7 +12,12 @@ import {
   connectTestDatabase,
   disconnectTestDatabase,
 } from '../setup/db.setup.js';
-import { buildRegisterPayload, extractCookieMap } from '../setup/testHelpers.js';
+import {
+  buildLoginPayload,
+  buildRegisterPayload,
+  extractCookieMap,
+  seedTestUser,
+} from '../setup/testHelpers.js';
 
 describe('Auth API integration — POST /api/auth/register', () => {
   let app;
@@ -116,5 +121,129 @@ describe('Auth API integration — POST /api/auth/register', () => {
     }
 
     expect(await User.countDocuments()).toBe(0);
+  });
+});
+
+describe('Auth API integration — POST /api/auth/login & GET /api/auth/me', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createApp();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+  });
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  it('logs in with valid credentials, selects passwordHash in Atlas, and issues access JWT + httpOnly refresh cookie', async () => {
+    const { user: seeded } = await seedTestUser({
+      name: 'Alice Walker',
+      email: 'alice@example.com',
+      password: 'Password123!',
+      role: ROLES.ADMIN,
+    });
+
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send(buildLoginPayload({ email: '  ALICE@Example.com ', password: 'Password123!' }));
+
+    expect(res.status).toBe(200);
+    expect(res.body.accessToken).toEqual(expect.any(String));
+    expect(res.body.refreshToken).toBeUndefined();
+    expect(res.body.user).toEqual({
+      id: String(seeded._id),
+      name: 'Alice Walker',
+      email: 'alice@example.com',
+      role: ROLES.ADMIN,
+      createdAt: expect.any(String),
+    });
+    expect(res.body.user.passwordHash).toBeUndefined();
+
+    const claims = verifyAccessToken(res.body.accessToken);
+    expect(claims.sub).toBe(String(seeded._id));
+    expect(claims.role).toBe(ROLES.ADMIN);
+
+    const cookieName = getRefreshCookieName();
+    const setCookieHeaders = res.headers['set-cookie'] ?? [];
+    const cookies = extractCookieMap(setCookieHeaders);
+    const refreshCookie = setCookieHeaders.find((header) => header.startsWith(`${cookieName}=`));
+    expect(refreshCookie).toBeDefined();
+    expect(refreshCookie).toMatch(/HttpOnly/i);
+    expect(cookies[cookieName]).toBeTruthy();
+
+    const savedRefresh = await RefreshToken.findOne({ user: seeded._id });
+    expect(savedRefresh).not.toBeNull();
+    expect(savedRefresh.tokenHash).toBe(hashToken(cookies[cookieName]));
+  });
+
+  it('returns identical generic 401 Invalid credentials for unknown email and wrong password', async () => {
+    await seedTestUser({ email: 'alice@example.com', password: 'Password123!' });
+
+    const missingEmailRes = await request(app)
+      .post('/api/auth/login')
+      .send(buildLoginPayload({ email: 'unknown@example.com' }));
+    const wrongPassRes = await request(app)
+      .post('/api/auth/login')
+      .send(buildLoginPayload({ email: 'alice@example.com', password: 'WrongPassword!' }));
+
+    expect(missingEmailRes.status).toBe(401);
+    expect(missingEmailRes.body).toEqual({ message: 'Invalid credentials' });
+    expect(wrongPassRes.status).toBe(401);
+    expect(wrongPassRes.body).toEqual({ message: 'Invalid credentials' });
+    expect(await RefreshToken.countDocuments()).toBe(0);
+  });
+
+  it('rejects malformed login payloads with 400 validation errors', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'bad-email', password: '' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Validation failed');
+    expect(res.body.errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('GET /api/auth/me returns safe authenticated user for valid Bearer JWT', async () => {
+    const registerRes = await request(app)
+      .post('/api/auth/register')
+      .send(buildRegisterPayload());
+
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${registerRes.body.accessToken}`);
+
+    expect(meRes.status).toBe(200);
+    expect(meRes.body).toEqual({
+      user: registerRes.body.user,
+    });
+    expect(meRes.body.user.passwordHash).toBeUndefined();
+  });
+
+  it('GET /api/auth/me rejects missing or invalid Bearer tokens with 401', async () => {
+    const missingRes = await request(app).get('/api/auth/me');
+    const invalidRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', 'Bearer not-a-real-jwt');
+
+    expect(missingRes.status).toBe(401);
+    expect(invalidRes.status).toBe(401);
+  });
+
+  it('GET /api/auth/me returns 401 when the user account no longer exists in Atlas', async () => {
+    const registerRes = await request(app)
+      .post('/api/auth/register')
+      .send(buildRegisterPayload());
+    await User.deleteOne({ _id: registerRes.body.user.id });
+
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${registerRes.body.accessToken}`);
+
+    expect(meRes.status).toBe(401);
   });
 });

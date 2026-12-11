@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { describe, expect, it, vi } from 'vitest';
 import { ROLES } from '../../src/constants/roles.js';
-import { ConflictError } from '../../src/errors/AppError.js';
+import { ConflictError, UnauthorizedError } from '../../src/errors/AppError.js';
 import { createAuthService, toSafeUser } from '../../src/services/auth.service.js';
 import { hashToken, verifyAccessToken, verifyRefreshToken } from '../../src/utils/jwt.js';
 
@@ -14,6 +14,7 @@ const testEnv = {
 
 const createMockAuthRepository = () => ({
   findUserByEmail: vi.fn().mockResolvedValue(null),
+  findUserById: vi.fn().mockResolvedValue(null),
   createUser: vi.fn(async (data) => ({
     _id: '507f1f77bcf86cd799439011',
     ...data,
@@ -139,6 +140,132 @@ describe('AuthService.register', () => {
         password: 'Password123!',
       })
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+});
+
+describe('AuthService.login', () => {
+  it('selects passwordHash, verifies password, persists hashed refresh token, and returns safe DTO', async () => {
+    const passwordHash = await bcrypt.hash('Password123!', 10);
+    const authRepository = createMockAuthRepository();
+    authRepository.findUserByEmail.mockResolvedValue({
+      _id: '507f1f77bcf86cd799439011',
+      name: 'Alice Walker',
+      email: 'alice@example.com',
+      role: ROLES.ADMIN,
+      passwordHash,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    const result = await authService.login({
+      email: '  ALICE@Example.com ',
+      password: 'Password123!',
+    });
+
+    expect(authRepository.findUserByEmail).toHaveBeenCalledWith('alice@example.com', {
+      includePassword: true,
+    });
+    expect(authRepository.createRefreshToken).toHaveBeenCalledTimes(1);
+    expect(result.user).toEqual({
+      id: '507f1f77bcf86cd799439011',
+      name: 'Alice Walker',
+      email: 'alice@example.com',
+      role: ROLES.ADMIN,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    expect(result.user).not.toHaveProperty('passwordHash');
+
+    const accessClaims = verifyAccessToken(result.accessToken, {
+      secret: testEnv.JWT_ACCESS_SECRET,
+    });
+    expect(accessClaims.sub).toBe('507f1f77bcf86cd799439011');
+    expect(accessClaims.role).toBe(ROLES.ADMIN);
+  });
+
+  it('throws generic UnauthorizedError ("Invalid credentials") when email does not exist', async () => {
+    const authRepository = createMockAuthRepository();
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(
+      authService.login({ email: 'nobody@example.com', password: 'Password123!' })
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Invalid credentials',
+    });
+    expect(authRepository.createRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it('throws generic UnauthorizedError ("Invalid credentials") when password does not match', async () => {
+    const passwordHash = await bcrypt.hash('CorrectPassword123!', 10);
+    const authRepository = createMockAuthRepository();
+    authRepository.findUserByEmail.mockResolvedValue({
+      _id: '507f1f77bcf86cd799439011',
+      name: 'Alice',
+      email: 'alice@example.com',
+      role: ROLES.USER,
+      passwordHash,
+    });
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(
+      authService.login({ email: 'alice@example.com', password: 'WrongPassword!' })
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Invalid credentials',
+    });
+    expect(authRepository.createRefreshToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService.getMe', () => {
+  it('returns safe user DTO for an existing user id', async () => {
+    const authRepository = createMockAuthRepository();
+    authRepository.findUserById.mockResolvedValue({
+      _id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      role: ROLES.USER,
+      passwordHash: '$2b$10$hidden',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    const user = await authService.getMe('user-1');
+
+    expect(authRepository.findUserById).toHaveBeenCalledWith('user-1');
+    expect(user).toEqual({
+      id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      role: ROLES.USER,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    expect(user).not.toHaveProperty('passwordHash');
+  });
+
+  it('throws UnauthorizedError when user no longer exists', async () => {
+    const authRepository = createMockAuthRepository();
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(authService.getMe('missing-id')).rejects.toBeInstanceOf(UnauthorizedError);
   });
 });
 
