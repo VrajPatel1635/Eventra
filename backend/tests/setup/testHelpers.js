@@ -1,6 +1,6 @@
-import bcrypt from 'bcryptjs';
 import { ROLES } from '../../src/constants/roles.js';
 import { User } from '../../src/models/user.js';
+import { hashPassword } from '../../src/services/auth.service.js';
 
 export const buildRegisterPayload = (overrides = {}) => ({
   name: 'Alice Walker',
@@ -21,7 +21,7 @@ export const seedTestUser = async ({
   password = 'Password123!',
   role = ROLES.USER,
 } = {}) => {
-  const passwordHash = await bcrypt.hash(password, 10);
+  const passwordHash = await hashPassword(password);
   const user = await User.create({
     name,
     email: email.trim().toLowerCase(),

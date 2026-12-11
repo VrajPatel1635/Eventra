@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { ROLES } from '../../src/constants/roles.js';
 import { ConflictError, UnauthorizedError } from '../../src/errors/AppError.js';
 import { createAuthService, toSafeUser } from '../../src/services/auth.service.js';
-import { hashToken, verifyAccessToken, verifyRefreshToken } from '../../src/utils/jwt.js';
+import {
+  hashToken,
+  signAccessToken,
+  signRefreshToken,
+  verifyAccessToken,
+  verifyRefreshToken,
+} from '../../src/utils/jwt.js';
 
 const testEnv = {
   JWT_ACCESS_SECRET: 'a'.repeat(64),
@@ -24,6 +30,12 @@ const createMockAuthRepository = () => ({
     _id: '507f1f77bcf86cd799439012',
     ...data,
   })),
+  findRefreshTokenByHash: vi.fn().mockResolvedValue(null),
+  consumeActiveRefreshToken: vi.fn(async (id, update) => ({
+    _id: id,
+    ...update,
+  })),
+  revokeRefreshTokenFamily: vi.fn().mockResolvedValue({ modifiedCount: 1 }),
 });
 
 describe('toSafeUser DTO serializer', () => {
@@ -266,6 +278,210 @@ describe('AuthService.getMe', () => {
     });
 
     await expect(authService.getMe('missing-id')).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+});
+
+describe('AuthService.refresh', () => {
+  it('rotates an active refresh token, marks old token replaced, and issues new session tokens', async () => {
+    const familyId = 'family-uuid-1';
+    const userId = '507f1f77bcf86cd799439011';
+    const oldRefreshToken = signRefreshToken(
+      { sub: userId, familyId },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '7d' }
+    );
+    const oldTokenHash = hashToken(oldRefreshToken);
+
+    const authRepository = createMockAuthRepository();
+    authRepository.findRefreshTokenByHash.mockResolvedValue({
+      _id: 'token-doc-1',
+      user: userId,
+      tokenHash: oldTokenHash,
+      familyId,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+    });
+    authRepository.findUserById.mockResolvedValue({
+      _id: userId,
+      name: 'Alice Walker',
+      email: 'alice@example.com',
+      role: ROLES.USER,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    const result = await authService.refresh(oldRefreshToken);
+
+    expect(authRepository.findRefreshTokenByHash).toHaveBeenCalledWith(oldTokenHash);
+    expect(result.refreshToken).not.toBe(oldRefreshToken);
+
+    const expectedNewHash = hashToken(result.refreshToken);
+    expect(authRepository.consumeActiveRefreshToken).toHaveBeenCalledWith('token-doc-1', {
+      revokedAt: expect.any(Date),
+      replacedByTokenHash: expectedNewHash,
+    });
+    expect(authRepository.createRefreshToken).toHaveBeenCalledWith({
+      user: userId,
+      tokenHash: expectedNewHash,
+      familyId,
+      expiresAt: expect.any(Date),
+    });
+
+    const newRefreshClaims = verifyRefreshToken(result.refreshToken, {
+      secret: testEnv.JWT_REFRESH_SECRET,
+    });
+    expect(newRefreshClaims.familyId).toBe(familyId);
+    expect(result.user.id).toBe(userId);
+    expect(result.accessToken).toEqual(expect.any(String));
+  });
+
+  it('detects reuse of an already-revoked token, revokes entire family, and throws UnauthorizedError', async () => {
+    const familyId = 'compromised-family';
+    const replayedToken = signRefreshToken(
+      { sub: 'user-1', familyId },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '7d' }
+    );
+
+    const authRepository = createMockAuthRepository();
+    authRepository.findRefreshTokenByHash.mockResolvedValue({
+      _id: 'token-doc-old',
+      user: 'user-1',
+      tokenHash: hashToken(replayedToken),
+      familyId,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(authService.refresh(replayedToken)).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(authRepository.revokeRefreshTokenFamily).toHaveBeenCalledWith(familyId);
+    expect(authRepository.createRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it('detects concurrent rotation race and revokes the entire family', async () => {
+    const familyId = 'race-family';
+    const token = signRefreshToken(
+      { sub: 'user-1', familyId },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '7d' }
+    );
+
+    const authRepository = createMockAuthRepository();
+    authRepository.findRefreshTokenByHash.mockResolvedValue({
+      _id: 'token-doc-1',
+      user: 'user-1',
+      tokenHash: hashToken(token),
+      familyId,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+    });
+    authRepository.findUserById.mockResolvedValue({
+      _id: 'user-1',
+      name: 'Alice',
+      email: 'alice@example.com',
+      role: ROLES.USER,
+    });
+    authRepository.consumeActiveRefreshToken.mockResolvedValue(null);
+
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(authService.refresh(token)).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(authRepository.revokeRefreshTokenFamily).toHaveBeenCalledWith(familyId);
+    expect(authRepository.createRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing, tampered, unknown, or expired refresh tokens with UnauthorizedError', async () => {
+    const expiredJwt = signRefreshToken(
+      { sub: 'user-1', familyId: 'fam-1' },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '-1s' }
+    );
+    const validJwtWithExpiredDb = signRefreshToken(
+      { sub: 'user-1', familyId: 'fam-2' },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '7d' }
+    );
+
+    const authRepository = createMockAuthRepository();
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(authService.refresh(undefined)).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(authService.refresh('tampered.jwt.value')).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(authService.refresh(expiredJwt)).rejects.toBeInstanceOf(UnauthorizedError);
+
+    // Not found in DB
+    await expect(authService.refresh(validJwtWithExpiredDb)).rejects.toBeInstanceOf(UnauthorizedError);
+
+    // DB record expired
+    authRepository.findRefreshTokenByHash.mockResolvedValueOnce({
+      _id: 'expired-db',
+      user: 'user-1',
+      tokenHash: hashToken(validJwtWithExpiredDb),
+      familyId: 'fam-2',
+      expiresAt: new Date(Date.now() - 1000),
+      revokedAt: null,
+    });
+    await expect(authService.refresh(validJwtWithExpiredDb)).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+});
+
+describe('AuthService.logout', () => {
+  it('revokes the refresh token family when given a valid refresh token', async () => {
+    const token = signRefreshToken(
+      { sub: 'user-1', familyId: 'fam-logout-1' },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '7d' }
+    );
+    const authRepository = createMockAuthRepository();
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await authService.logout(token);
+
+    expect(authRepository.revokeRefreshTokenFamily).toHaveBeenCalledWith('fam-logout-1');
+  });
+
+  it('revokes family via DB hash lookup if refresh JWT is expired', async () => {
+    const expiredToken = signRefreshToken(
+      { sub: 'user-1', familyId: 'fam-expired' },
+      { secret: testEnv.JWT_REFRESH_SECRET, expiresIn: '-1s' }
+    );
+    const authRepository = createMockAuthRepository();
+    authRepository.findRefreshTokenByHash.mockResolvedValue({
+      familyId: 'fam-expired',
+    });
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await authService.logout(expiredToken);
+
+    expect(authRepository.findRefreshTokenByHash).toHaveBeenCalledWith(hashToken(expiredToken));
+    expect(authRepository.revokeRefreshTokenFamily).toHaveBeenCalledWith('fam-expired');
+  });
+
+  it('completes cleanly without throwing when cookie is missing or invalid', async () => {
+    const authRepository = createMockAuthRepository();
+    const authService = createAuthService({
+      authRepository,
+      getConfig: () => testEnv,
+    });
+
+    await expect(authService.logout(undefined)).resolves.toBeUndefined();
+    await expect(authService.logout('corrupt.token')).resolves.toBeUndefined();
+    expect(authRepository.revokeRefreshTokenFamily).not.toHaveBeenCalled();
   });
 });
 

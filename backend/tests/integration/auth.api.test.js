@@ -2,11 +2,14 @@ import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
+import { getEnv } from '../../src/config/env.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { RefreshToken } from '../../src/models/refreshToken.js';
 import { User } from '../../src/models/user.js';
+import * as authRepository from '../../src/repositories/auth.repository.js';
+import { seedAdmin } from '../../src/scripts/seedAdmin.js';
 import { getRefreshCookieName } from '../../src/utils/cookie.js';
-import { hashToken, verifyAccessToken } from '../../src/utils/jwt.js';
+import { hashToken, signRefreshToken, verifyAccessToken } from '../../src/utils/jwt.js';
 import {
   clearTestDatabase,
   connectTestDatabase,
@@ -245,5 +248,187 @@ describe('Auth API integration — POST /api/auth/login & GET /api/auth/me', () 
       .set('Authorization', `Bearer ${registerRes.body.accessToken}`);
 
     expect(meRes.status).toBe(401);
+  });
+});
+
+describe('Auth API integration — POST /api/auth/refresh, POST /api/auth/logout & seedAdmin', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createApp();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+  });
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  it('POST /api/auth/refresh rotates refresh cookie, revokes old token hash with replacedByTokenHash, and issues new accessToken', async () => {
+    const cookieName = getRefreshCookieName();
+    const registerRes = await request(app)
+      .post('/api/auth/register')
+      .send(buildRegisterPayload());
+
+    const initialCookies = extractCookieMap(registerRes.headers['set-cookie']);
+    const firstToken = initialCookies[cookieName];
+
+    const refreshRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${firstToken}`);
+
+    expect(refreshRes.status).toBe(200);
+    expect(refreshRes.body.accessToken).toEqual(expect.any(String));
+    expect(refreshRes.body.user).toEqual(registerRes.body.user);
+    expect(refreshRes.body.refreshToken).toBeUndefined();
+
+    const rotatedCookies = extractCookieMap(refreshRes.headers['set-cookie']);
+    const secondToken = rotatedCookies[cookieName];
+    expect(secondToken).toBeTruthy();
+    expect(secondToken).not.toBe(firstToken);
+
+    const oldDoc = await RefreshToken.findOne({ tokenHash: hashToken(firstToken) });
+    const newDoc = await RefreshToken.findOne({ tokenHash: hashToken(secondToken) });
+
+    expect(oldDoc).not.toBeNull();
+    expect(oldDoc.revokedAt).toBeInstanceOf(Date);
+    expect(oldDoc.replacedByTokenHash).toBe(hashToken(secondToken));
+
+    expect(newDoc).not.toBeNull();
+    expect(newDoc.revokedAt).toBeNull();
+    expect(newDoc.familyId).toBe(oldDoc.familyId);
+
+    const claims = verifyAccessToken(refreshRes.body.accessToken);
+    expect(claims.sub).toBe(registerRes.body.user.id);
+  });
+
+  it('detects refresh token replay, revokes the entire familyId chain, and rejects both old and new tokens with 401', async () => {
+    const cookieName = getRefreshCookieName();
+    const registerRes = await request(app)
+      .post('/api/auth/register')
+      .send(buildRegisterPayload());
+
+    const firstToken = extractCookieMap(registerRes.headers['set-cookie'])[cookieName];
+
+    const rotateRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${firstToken}`);
+    expect(rotateRes.status).toBe(200);
+
+    const secondToken = extractCookieMap(rotateRes.headers['set-cookie'])[cookieName];
+
+    // Replay the already-rotated first token
+    const replayRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${firstToken}`);
+    expect(replayRes.status).toBe(401);
+
+    const familyDocs = await RefreshToken.find({ user: registerRes.body.user.id });
+    expect(familyDocs).toHaveLength(2);
+    expect(familyDocs.every((doc) => doc.revokedAt !== null)).toBe(true);
+
+    // Even the previously valid rotated token is now unusable
+    const postBreachRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${secondToken}`);
+    expect(postBreachRes.status).toBe(401);
+  });
+
+  it('POST /api/auth/refresh rejects missing, tampered, or expired refresh cookies with 401', async () => {
+    const cookieName = getRefreshCookieName();
+
+    const missingRes = await request(app).post('/api/auth/refresh');
+    expect(missingRes.status).toBe(401);
+
+    const tamperedRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=not.a.valid.jwt`);
+    expect(tamperedRes.status).toBe(401);
+
+    const { user } = await seedTestUser({ email: 'expired@example.com' });
+    const expiredJwt = signRefreshToken(
+      { sub: String(user._id), familyId: 'fam-expired-test' },
+      { secret: getEnv().JWT_REFRESH_SECRET, expiresIn: '-1s' }
+    );
+    await RefreshToken.create({
+      user: user._id,
+      tokenHash: hashToken(expiredJwt),
+      familyId: 'fam-expired-test',
+      expiresAt: new Date(Date.now() - 1000),
+    });
+
+    const expiredRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${expiredJwt}`);
+    expect(expiredRes.status).toBe(401);
+  });
+
+  it('POST /api/auth/logout revokes the token family in Atlas and clears the refresh cookie', async () => {
+    const cookieName = getRefreshCookieName();
+    const registerRes = await request(app)
+      .post('/api/auth/register')
+      .send(buildRegisterPayload());
+    const refreshToken = extractCookieMap(registerRes.headers['set-cookie'])[cookieName];
+
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', `${cookieName}=${refreshToken}`);
+
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.body.message).toMatch(/logged out/i);
+
+    const clearHeader = (logoutRes.headers['set-cookie'] ?? []).find((h) =>
+      h.startsWith(`${cookieName}=`)
+    );
+    expect(clearHeader).toBeDefined();
+    expect(clearHeader).toMatch(new RegExp(`^${cookieName}=;`));
+
+    const storedToken = await RefreshToken.findOne({ tokenHash: hashToken(refreshToken) });
+    expect(storedToken.revokedAt).toBeInstanceOf(Date);
+
+    const followUpRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `${cookieName}=${refreshToken}`);
+    expect(followUpRefresh.status).toBe(401);
+  });
+
+  it('POST /api/auth/logout returns 200 and clears cookie even when cookie is missing or invalid', async () => {
+    const cookieName = getRefreshCookieName();
+
+    const noCookieRes = await request(app).post('/api/auth/logout');
+    expect(noCookieRes.status).toBe(200);
+    expect((noCookieRes.headers['set-cookie'] ?? []).some((h) => h.startsWith(`${cookieName}=`))).toBe(
+      true
+    );
+
+    const invalidCookieRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', `${cookieName}=tampered.jwt`);
+    expect(invalidCookieRes.status).toBe(200);
+  });
+
+  it('seedAdmin creates an admin idempotently in Atlas who can log in', async () => {
+    const adminEnv = {
+      ADMIN_NAME: 'Eventra Root Admin',
+      ADMIN_EMAIL: 'root.admin@eventra.local',
+      ADMIN_PASSWORD: 'RootAdminPassword!123',
+    };
+
+    const firstRun = await seedAdmin({ env: adminEnv, authRepository });
+    const secondRun = await seedAdmin({ env: adminEnv, authRepository });
+
+    expect(firstRun.action).toBe('created');
+    expect(secondRun.action).toBe('unchanged');
+    expect(await User.countDocuments({ email: 'root.admin@eventra.local' })).toBe(1);
+
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: adminEnv.ADMIN_EMAIL,
+      password: adminEnv.ADMIN_PASSWORD,
+    });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.role).toBe(ROLES.ADMIN);
   });
 });
