@@ -7,6 +7,7 @@ import { getEnv } from './config/env.js';
 import { ForbiddenError } from './errors/AppError.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
 import authRoutes from './routes/auth.js';
+import eventRoutes from './routes/event.js';
 
 const parseAllowedOrigins = (clientUrl) =>
   String(clientUrl)
@@ -45,6 +46,7 @@ export const createApp = ({ clientUrl } = {}) => {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/events', eventRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
