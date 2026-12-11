@@ -1,17 +1,32 @@
 import { authService as defaultAuthService } from '../services/auth.service.js';
 import { attachRefreshCookie } from '../utils/cookie.js';
 
+const sendSessionResponse = (res, statusCode, { user, accessToken, refreshToken }) => {
+  attachRefreshCookie(res, refreshToken);
+  res.status(statusCode).json({ accessToken, user });
+};
+
 export const createAuthController = ({ authService = defaultAuthService } = {}) => {
   const register = async (req, res) => {
-    const { user, accessToken, refreshToken } = await authService.register(req.body);
-    attachRefreshCookie(res, refreshToken);
-    res.status(201).json({ accessToken, user });
+    const session = await authService.register(req.body);
+    sendSessionResponse(res, 201, session);
+  };
+
+  const login = async (req, res) => {
+    const session = await authService.login(req.body);
+    sendSessionResponse(res, 200, session);
+  };
+
+  const me = async (req, res) => {
+    const user = await authService.getMe(req.user.id);
+    res.status(200).json({ user });
   };
 
   return {
     register,
+    login,
+    me,
   };
 };
 
 export const authController = createAuthController();
-

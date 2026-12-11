@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getEnv } from '../config/env.js';
 import { ROLES } from '../constants/roles.js';
-import { ConflictError } from '../errors/AppError.js';
+import { ConflictError, UnauthorizedError } from '../errors/AppError.js';
 import * as defaultAuthRepository from '../repositories/auth.repository.js';
 import { hashToken, signAccessToken, signRefreshToken } from '../utils/jwt.js';
 
@@ -80,8 +80,36 @@ export const createAuthService = ({
     return issueSessionTokens(createdUser);
   };
 
+  const login = async ({ email, password }) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await authRepository.findUserByEmail(normalizedEmail, {
+      includePassword: true,
+    });
+
+    if (!user || !user.passwordHash) {
+      throw new UnauthorizedError('Invalid credentials');
+    }
+
+    const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+    if (!passwordMatches) {
+      throw new UnauthorizedError('Invalid credentials');
+    }
+
+    return issueSessionTokens(user);
+  };
+
+  const getMe = async (userId) => {
+    const user = await authRepository.findUserById(userId);
+    if (!user) {
+      throw new UnauthorizedError('Authentication required');
+    }
+    return toSafeUser(user);
+  };
+
   return {
     register,
+    login,
+    getMe,
   };
 };
 
