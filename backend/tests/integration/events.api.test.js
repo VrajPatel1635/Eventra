@@ -1,6 +1,8 @@
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
+import { BOOKING_STATUS } from '../../src/constants/bookingStatus.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { Event } from '../../src/models/event.js';
 import {
@@ -460,6 +462,220 @@ describe('Events API integration — GET /api/events/search', () => {
       expect(res.status).toBe(400);
       expect(res.body.message).toBe('Validation failed');
     }
+  });
+});
+
+describe('Events API integration — PUT, add-seats & DELETE /api/events/:id', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createApp();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+  });
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  it('PUT /api/events/:id updates partial or full fields, allows own eventCode, and rejects stealing another code', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const first = await seedTestEvent({ eventCode: 'EVT-ONE', name: 'Original', ticketPrice: 500 });
+    await seedTestEvent({ eventCode: 'EVT-TWO', name: 'Second Event' });
+
+    const partialRes = await request(app)
+      .put(`/api/events/${first._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ eventCode: '  evt-one ', name: 'Updated Show', ticketPrice: 950 });
+
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.body.event.eventCode).toBe('EVT-ONE');
+    expect(partialRes.body.event.name).toBe('Updated Show');
+    expect(partialRes.body.event.ticketPrice).toBe(950);
+
+    const stealRes = await request(app)
+      .put(`/api/events/${first._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ eventCode: 'evt-two' });
+
+    expect(stealRes.status).toBe(409);
+    expect(stealRes.body.message).toMatch(/EVT-TWO/i);
+
+    const emptyRes = await request(app)
+      .put(`/api/events/${first._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({});
+    expect(emptyRes.status).toBe(400);
+  });
+
+  it('PUT, add-seats, and DELETE enforce auth (401), admin RBAC (403), valid ObjectId (400), and 404', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const event = await seedTestEvent({ eventCode: 'EVT-RBAC' });
+    const missingId = '507f1f77bcf86cd799439099';
+
+    expect((await request(app).put(`/api/events/${event._id}`).send({ name: 'X' })).status).toBe(401);
+    expect((await request(app).post(`/api/events/${event._id}/add-seats`).send({ seats: 5 })).status).toBe(401);
+    expect((await request(app).delete(`/api/events/${event._id}`)).status).toBe(401);
+
+    expect(
+      (
+        await request(app)
+          .put(`/api/events/${event._id}`)
+          .set('Authorization', `Bearer ${userToken}`)
+          .send({ name: 'X' })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post(`/api/events/${event._id}/add-seats`)
+          .set('Authorization', `Bearer ${userToken}`)
+          .send({ seats: 5 })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .delete(`/api/events/${event._id}`)
+          .set('Authorization', `Bearer ${userToken}`)
+      ).status
+    ).toBe(403);
+
+    expect(
+      (
+        await request(app)
+          .put('/api/events/bad-id')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ name: 'X' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/events/bad-id/add-seats')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ seats: 5 })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .delete('/api/events/bad-id')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(400);
+
+    expect(
+      (
+        await request(app)
+          .put(`/api/events/${missingId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ name: 'X' })
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post(`/api/events/${missingId}/add-seats`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ seats: 5 })
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .delete(`/api/events/${missingId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(404);
+  });
+
+  it('POST /api/events/:id/add-seats atomically increments seats and rejects invalid counts', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const event = await seedTestEvent({ eventCode: 'EVT-SEATS', seatsAvailable: 25 });
+
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post(`/api/events/${event._id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 50 }),
+      request(app)
+        .post(`/api/events/${event._id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ seats: 25 }),
+    ]);
+
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+
+    const afterAdd = await Event.findById(event._id);
+    expect(afterAdd.seatsAvailable).toBe(100);
+
+    for (const badBody of [{ seats: 0 }, { seats: -5 }, { seats: 2.5 }, { seats: '10' }, {}]) {
+      const badRes = await request(app)
+        .post(`/api/events/${event._id}/add-seats`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(badBody);
+
+      expect(badRes.status).toBe(400);
+      expect(badRes.body.message).toBe('Validation failed');
+    }
+
+    expect((await Event.findById(event._id)).seatsAvailable).toBe(100);
+  });
+
+  it('DELETE /api/events/:id blocks when confirmed bookings exist (409) and succeeds when only cancelled or zero bookings exist (200)', async () => {
+    const { user, accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const blockedEvent = await seedTestEvent({ eventCode: 'EVT-CONFIRMED' });
+    const deletableEvent = await seedTestEvent({ eventCode: 'EVT-CANCELLED-ONLY' });
+
+    await mongoose.connection.collection('bookings').insertMany([
+      {
+        user: user._id,
+        event: blockedEvent._id,
+        status: BOOKING_STATUS.CONFIRMED,
+        tickets: 2,
+      },
+      {
+        user: user._id,
+        event: deletableEvent._id,
+        status: BOOKING_STATUS.CANCELLED,
+        tickets: 2,
+      },
+    ]);
+
+    const conflictRes = await request(app)
+      .delete(`/api/events/${blockedEvent._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.body.message).toMatch(/confirmed booking/i);
+    expect(await Event.findById(blockedEvent._id)).not.toBeNull();
+
+    const deleteRes = await request(app)
+      .delete(`/api/events/${deletableEvent._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.event.id).toBe(String(deletableEvent._id));
+    expect(await Event.findById(deletableEvent._id)).toBeNull();
   });
 });
 

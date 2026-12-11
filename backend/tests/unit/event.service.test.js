@@ -16,6 +16,38 @@ const createMockEventRepository = () => ({
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
   })),
+  updateEventById: vi.fn(async (id, data) => ({
+    _id: id,
+    eventCode: 'EVT-01',
+    name: 'Updated Name',
+    venue: 'Main Hall',
+    category: EVENT_CATEGORIES.CONCERT,
+    dateTime: new Date('2027-07-20T18:00:00.000Z'),
+    ticketPrice: 750,
+    seatsAvailable: 80,
+    ...data,
+  })),
+  incrementEventSeats: vi.fn(async (id, seats) => ({
+    _id: id,
+    eventCode: 'EVT-01',
+    name: 'Jazz Night',
+    venue: 'Main Hall',
+    category: EVENT_CATEGORIES.CONCERT,
+    dateTime: new Date('2027-07-20T18:00:00.000Z'),
+    ticketPrice: 750,
+    seatsAvailable: 80 + seats,
+  })),
+  deleteEventById: vi.fn(async (id) => ({
+    _id: id,
+    eventCode: 'EVT-01',
+    name: 'Jazz Night',
+    venue: 'Main Hall',
+    category: EVENT_CATEGORIES.CONCERT,
+    dateTime: new Date('2027-07-20T18:00:00.000Z'),
+    ticketPrice: 750,
+    seatsAvailable: 80,
+  })),
+  hasConfirmedBookings: vi.fn().mockResolvedValue(false),
 });
 
 const validEventInput = {
@@ -268,6 +300,144 @@ describe('buildEventSearchFilter & EventService.searchEvents', () => {
     ).rejects.toBeInstanceOf(BadRequestError);
 
     expect(eventRepository.searchEvents).not.toHaveBeenCalled();
+  });
+});
+
+describe('EventService.updateEvent', () => {
+  it('allows partial update and keeping the event own eventCode', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.findEventById.mockResolvedValue({
+      _id: eventId,
+      eventCode: 'EVT-01',
+    });
+    eventRepository.findEventByCode.mockResolvedValue({
+      _id: eventId,
+      eventCode: 'EVT-01',
+    });
+
+    const eventService = createEventService({ eventRepository });
+    const updated = await eventService.updateEvent(eventId, {
+      eventCode: '  evt-01 ',
+      name: '  Updated Concert  ',
+      ticketPrice: 1200,
+    });
+
+    expect(eventRepository.updateEventById).toHaveBeenCalledWith(eventId, {
+      eventCode: 'EVT-01',
+      name: 'Updated Concert',
+      ticketPrice: 1200,
+    });
+    expect(updated.name).toBe('Updated Concert');
+  });
+
+  it('rejects stealing another event code with ConflictError', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.findEventById.mockResolvedValue({
+      _id: eventId,
+      eventCode: 'EVT-01',
+    });
+    eventRepository.findEventByCode.mockResolvedValue({
+      _id: '507f1f77bcf86cd799439099',
+      eventCode: 'EVT-OTHER',
+    });
+
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.updateEvent(eventId, { eventCode: 'evt-other' })
+    ).rejects.toBeInstanceOf(ConflictError);
+    expect(eventRepository.updateEventById).not.toHaveBeenCalled();
+  });
+
+  it('maps concurrent Mongo 11000 errors on updateEvent to ConflictError and throws NotFoundError when missing', async () => {
+    const eventRepository = createMockEventRepository();
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.updateEvent('507f1f77bcf86cd799439099', { name: 'Ghost' })
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    eventRepository.findEventById.mockResolvedValue({ _id: 'evt-1', eventCode: 'EVT-01' });
+
+    await expect(eventService.updateEvent('evt-1', {})).rejects.toBeInstanceOf(BadRequestError);
+
+    const dupErr = new Error('dup');
+    dupErr.code = 11000;
+    eventRepository.updateEventById.mockRejectedValue(dupErr);
+
+    await expect(
+      eventService.updateEvent('evt-1', { eventCode: 'EVT-02' })
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+});
+
+describe('EventService.addSeats', () => {
+  it('atomically increments seats and returns updated DTO', async () => {
+    const eventRepository = createMockEventRepository();
+    const eventService = createEventService({ eventRepository });
+
+    const updated = await eventService.addSeats('507f1f77bcf86cd799439021', 50);
+
+    expect(eventRepository.incrementEventSeats).toHaveBeenCalledWith(
+      '507f1f77bcf86cd799439021',
+      50
+    );
+    expect(updated.seatsAvailable).toBe(130);
+  });
+
+  it('rejects non-positive or non-integer seat additions and throws NotFoundError when missing', async () => {
+    const eventRepository = createMockEventRepository();
+    const eventService = createEventService({ eventRepository });
+
+    for (const badSeats of [0, -5, 2.5]) {
+      await expect(
+        eventService.addSeats('507f1f77bcf86cd799439021', badSeats)
+      ).rejects.toBeInstanceOf(BadRequestError);
+    }
+
+    eventRepository.incrementEventSeats.mockResolvedValue(null);
+    await expect(
+      eventService.addSeats('507f1f77bcf86cd799439099', 10)
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('EventService.deleteEvent', () => {
+  it('deletes event when zero confirmed bookings exist', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.findEventById.mockResolvedValue({ _id: eventId, eventCode: 'EVT-01' });
+    const hasConfirmedBookings = vi.fn().mockResolvedValue(false);
+
+    const eventService = createEventService({ eventRepository, hasConfirmedBookings });
+    const deleted = await eventService.deleteEvent(eventId);
+
+    expect(hasConfirmedBookings).toHaveBeenCalledWith(eventId);
+    expect(eventRepository.deleteEventById).toHaveBeenCalledWith(eventId);
+    expect(deleted.id).toBe(eventId);
+  });
+
+  it('rejects deletion with ConflictError when active confirmed bookings exist', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.findEventById.mockResolvedValue({ _id: eventId, eventCode: 'EVT-01' });
+    const hasConfirmedBookings = vi.fn().mockResolvedValue(true);
+
+    const eventService = createEventService({ eventRepository, hasConfirmedBookings });
+
+    await expect(eventService.deleteEvent(eventId)).rejects.toBeInstanceOf(ConflictError);
+    expect(eventRepository.deleteEventById).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError when deleting a missing event', async () => {
+    const eventRepository = createMockEventRepository();
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.deleteEvent('507f1f77bcf86cd799439099')
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 
