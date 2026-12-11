@@ -26,3 +26,18 @@ export const createRefreshToken = ({ user, tokenHash, familyId, expiresAt }) =>
     expiresAt,
   });
 
+export const findRefreshTokenByHash = (tokenHash) => RefreshToken.findOne({ tokenHash });
+
+export const consumeActiveRefreshToken = (
+  tokenId,
+  { revokedAt = new Date(), replacedByTokenHash }
+) =>
+  RefreshToken.findOneAndUpdate(
+    { _id: tokenId, revokedAt: null },
+    { $set: { revokedAt, replacedByTokenHash } },
+    { returnDocument: 'after' }
+  );
+
+export const revokeRefreshTokenFamily = (familyId, revokedAt = new Date()) =>
+  RefreshToken.updateMany({ familyId, revokedAt: null }, { $set: { revokedAt } });
+
