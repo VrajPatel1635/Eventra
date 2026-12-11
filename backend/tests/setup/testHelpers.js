@@ -1,4 +1,5 @@
 import { ROLES } from '../../src/constants/roles.js';
+import { Event } from '../../src/models/event.js';
 import { User } from '../../src/models/user.js';
 import { hashPassword } from '../../src/services/auth.service.js';
 import { signAccessToken } from '../../src/utils/jwt.js';
@@ -48,6 +49,14 @@ export const seedAuthenticatedUser = async (overrides = {}) => {
   const { user, plainPassword } = await seedTestUser(overrides);
   const accessToken = signAccessToken({ sub: String(user._id), role: user.role });
   return { user, plainPassword, accessToken };
+};
+
+export const seedTestEvent = async (overrides = {}) => {
+  const payload = buildEventPayload(overrides);
+  return Event.create({
+    ...payload,
+    eventCode: payload.eventCode.trim().toUpperCase(),
+  });
 };
 
 export const extractCookieMap = (setCookieHeaders = []) => {

@@ -8,7 +8,11 @@ import {
   connectTestDatabase,
   disconnectTestDatabase,
 } from '../setup/db.setup.js';
-import { buildEventPayload, seedAuthenticatedUser } from '../setup/testHelpers.js';
+import {
+  buildEventPayload,
+  seedAuthenticatedUser,
+  seedTestEvent,
+} from '../setup/testHelpers.js';
 
 describe('Events API integration — POST /api/events', () => {
   let app;
@@ -134,6 +138,137 @@ describe('Events API integration — POST /api/events', () => {
     }
 
     expect(await Event.countDocuments()).toBe(0);
+  });
+});
+
+describe('Events API integration — GET /api/events & GET /api/events/:id', () => {
+  let app;
+
+  beforeAll(async () => {
+    await connectTestDatabase();
+    app = createApp();
+  });
+
+  beforeEach(async () => {
+    await clearTestDatabase();
+  });
+
+  afterAll(async () => {
+    await disconnectTestDatabase();
+  });
+
+  it('GET /api/events requires authentication (401)', async () => {
+    const res = await request(app).get('/api/events');
+
+    expect(res.status).toBe(401);
+  });
+
+  it('GET /api/events returns only upcoming events sorted ascending by dateTime', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    await seedTestEvent({
+      eventCode: 'EVT-PAST',
+      name: 'Past Event',
+      dateTime: new Date(Date.now() - 86_400_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-LATER',
+      name: 'Later Event',
+      dateTime: new Date(Date.now() + 172_800_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-SOONER',
+      name: 'Sooner Event',
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+
+    const res = await request(app)
+      .get('/api/events')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.events.map((e) => e.eventCode)).toEqual(['EVT-SOONER', 'EVT-LATER']);
+  });
+
+  it('returns all events for admin with ?includePast=true but keeps regular users on upcoming only', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    await seedTestEvent({
+      eventCode: 'EVT-PAST',
+      dateTime: new Date(Date.now() - 86_400_000),
+    });
+    await seedTestEvent({
+      eventCode: 'EVT-FUTURE',
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+
+    const adminRes = await request(app)
+      .get('/api/events?includePast=true')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-PAST', 'EVT-FUTURE']);
+
+    const userRes = await request(app)
+      .get('/api/events?includePast=true')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(userRes.status).toBe(200);
+    expect(userRes.body.events.map((e) => e.eventCode)).toEqual(['EVT-FUTURE']);
+  });
+
+  it('GET /api/events rejects invalid includePast query param with 400', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+
+    const res = await request(app)
+      .get('/api/events?includePast=maybe')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Validation failed');
+  });
+
+  it('GET /api/events/:id returns 200 for valid id, 400 for invalid ObjectId, and 404 when missing', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+    const event = await seedTestEvent({ eventCode: 'EVT-DETAIL' });
+
+    const unauthRes = await request(app).get(`/api/events/${event._id}`);
+    expect(unauthRes.status).toBe(401);
+
+    const okRes = await request(app)
+      .get(`/api/events/${event._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.event.id).toBe(String(event._id));
+    expect(okRes.body.event.eventCode).toBe('EVT-DETAIL');
+
+    for (const invalidId of ['not-an-object-id', 'twelvechars!']) {
+      const badRes = await request(app)
+        .get(`/api/events/${invalidId}`)
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(badRes.status).toBe(400);
+      expect(badRes.body.message).toBe('Validation failed');
+    }
+
+    const missingRes = await request(app)
+      .get('/api/events/507f1f77bcf86cd799439099')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(missingRes.status).toBe(404);
+    expect(missingRes.body.message).toMatch(/not found/i);
   });
 });
 
