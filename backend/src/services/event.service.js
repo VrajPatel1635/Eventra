@@ -1,5 +1,5 @@
 import { ROLES } from '../constants/roles.js';
-import { ConflictError, NotFoundError } from '../errors/AppError.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../errors/AppError.js';
 import * as defaultEventRepository from '../repositories/event.repository.js';
 import { normalizeEventCode } from '../repositories/event.repository.js';
 
@@ -66,10 +66,28 @@ export const createEventService = ({ eventRepository = defaultEventRepository } 
     return toEventDto(event);
   };
 
+  const searchEvents = async (filters = {}) => {
+    if (filters.startDate && filters.endDate && new Date(filters.startDate) > new Date(filters.endDate)) {
+      throw new BadRequestError('startDate cannot be after endDate');
+    }
+
+    if (
+      filters.minPrice !== undefined &&
+      filters.maxPrice !== undefined &&
+      filters.minPrice > filters.maxPrice
+    ) {
+      throw new BadRequestError('minPrice cannot be greater than maxPrice');
+    }
+
+    const events = await eventRepository.searchEvents(filters);
+    return events.map(toEventDto);
+  };
+
   return {
     createEvent,
     listEvents,
     getEventById,
+    searchEvents,
   };
 };
 

@@ -1,4 +1,5 @@
 import { Event } from '../models/event.js';
+import { escapeRegex } from '../utils/regex.js';
 
 export const normalizeEventCode = (eventCode) => String(eventCode).trim().toUpperCase();
 
@@ -8,6 +9,55 @@ export const findEventByCode = (eventCode) =>
 export const findEvents = ({ includePast = false, now = new Date() } = {}) => {
   const filter = includePast ? {} : { dateTime: { $gt: now } };
   return Event.find(filter).sort({ dateTime: 1, _id: 1 });
+};
+
+const buildCaseInsensitiveContains = (value) => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed ? { $regex: escapeRegex(trimmed), $options: 'i' } : null;
+};
+
+const buildRangeFilter = ({ gte, gt, lte }) => {
+  const range = {};
+  if (gte !== undefined) range.$gte = gte;
+  if (gt !== undefined) range.$gt = gt;
+  if (lte !== undefined) range.$lte = lte;
+  return Object.keys(range).length > 0 ? range : null;
+};
+
+export const buildEventSearchFilter = (
+  { name, venue, category, startDate, endDate, minPrice, maxPrice } = {},
+  { now = new Date() } = {}
+) => {
+  const query = {};
+
+  const nameRegex = buildCaseInsensitiveContains(name);
+  if (nameRegex) query.name = nameRegex;
+
+  const venueRegex = buildCaseInsensitiveContains(venue);
+  if (venueRegex) query.venue = venueRegex;
+
+  if (typeof category === 'string' && category.trim()) {
+    query.category = category.trim().toLowerCase();
+  }
+
+  // Default to upcoming events when no explicit date window is specified.
+  query.dateTime =
+    startDate || endDate
+      ? buildRangeFilter({
+          gte: startDate ? new Date(startDate) : undefined,
+          lte: endDate ? new Date(endDate) : undefined,
+        })
+      : { $gt: now };
+
+  const priceRange = buildRangeFilter({ gte: minPrice, lte: maxPrice });
+  if (priceRange) query.ticketPrice = priceRange;
+
+  return query;
+};
+
+export const searchEvents = (filters = {}, options = {}) => {
+  const mongoFilter = buildEventSearchFilter(filters, options);
+  return Event.find(mongoFilter).sort({ dateTime: 1, _id: 1 });
 };
 
 export const findEventById = (id) => Event.findById(id);

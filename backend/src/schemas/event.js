@@ -30,6 +30,31 @@ export const eventCategoryField = z
     })
   );
 
+const parseIsoDateString = (raw, ctx, { endOfDay = false, emptyMessage = 'Invalid date format' } = {}) => {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    ctx.addIssue({ code: 'custom', message: emptyMessage });
+    return z.NEVER;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    ctx.addIssue({ code: 'custom', message: 'Invalid date format' });
+    return z.NEVER;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    ctx.addIssue({ code: 'custom', message: 'Invalid date format' });
+    return z.NEVER;
+  }
+
+  if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    parsed.setUTCHours(23, 59, 59, 999);
+  }
+
+  return parsed;
+};
+
 export const eventDateTimeField = z
   .union([z.string({ message: 'Date and time is required' }), z.date()])
   .transform((value, ctx) => {
@@ -41,19 +66,7 @@ export const eventDateTimeField = z
       return value;
     }
 
-    const trimmed = value.trim();
-    if (!trimmed) {
-      ctx.addIssue({ code: 'custom', message: 'Date and time is required' });
-      return z.NEVER;
-    }
-
-    const parsed = new Date(trimmed);
-    if (Number.isNaN(parsed.getTime())) {
-      ctx.addIssue({ code: 'custom', message: 'Invalid dateTime format' });
-      return z.NEVER;
-    }
-
-    return parsed;
+    return parseIsoDateString(value, ctx, { emptyMessage: 'Date and time is required' });
   });
 
 export const ticketPriceField = z
@@ -86,9 +99,63 @@ const optionalBooleanQueryParam = z.preprocess((value) => {
   return value;
 }, z.boolean({ message: 'Must be true or false' }).optional());
 
+const emptyToUndefined = (value) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const optionalDateQueryParam = ({ endOfDay = false } = {}) =>
+  z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .transform((value, ctx) => parseIsoDateString(value, ctx, { endOfDay }))
+      .optional()
+  );
+
+const optionalPriceQueryParam = z.preprocess(
+  emptyToUndefined,
+  z
+    .coerce.number({ message: 'Price must be a valid number' })
+    .finite('Price must be a finite number')
+    .min(0, 'Price cannot be negative')
+    .optional()
+);
+
 export const listEventsQuerySchema = z.object({
   includePast: optionalBooleanQueryParam,
 });
+
+export const searchEventsQuerySchema = z
+  .object({
+    name: z.preprocess(emptyToUndefined, z.string().trim().max(160).optional()),
+    venue: z.preprocess(emptyToUndefined, z.string().trim().max(200).optional()),
+    category: z.preprocess(emptyToUndefined, eventCategoryField.optional()),
+    startDate: optionalDateQueryParam(),
+    endDate: optionalDateQueryParam({ endOfDay: true }),
+    minPrice: optionalPriceQueryParam,
+    maxPrice: optionalPriceQueryParam,
+  })
+  .superRefine((data, ctx) => {
+    if (data.startDate && data.endDate && data.startDate.getTime() > data.endDate.getTime()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['startDate'],
+        message: 'startDate cannot be after endDate',
+      });
+    }
+
+    if (
+      data.minPrice !== undefined &&
+      data.maxPrice !== undefined &&
+      data.minPrice > data.maxPrice
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['minPrice'],
+        message: 'minPrice cannot be greater than maxPrice',
+      });
+    }
+  });
 
 export const createEventSchema = z.object({
   eventCode: eventCodeField,

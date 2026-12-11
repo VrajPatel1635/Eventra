@@ -15,6 +15,12 @@ export const createEventController = ({ eventService = defaultEventService } = {
     res.status(200).json({ events });
   };
 
+  const searchEvents = async (req, res) => {
+    const query = req.validated?.query ?? req.query;
+    const events = await eventService.searchEvents(query);
+    res.status(200).json({ events });
+  };
+
   const getEventById = async (req, res) => {
     const { id } = req.validated?.params ?? req.params;
     const event = await eventService.getEventById(id);
@@ -24,6 +30,7 @@ export const createEventController = ({ eventService = defaultEventService } = {
   return {
     createEvent,
     listEvents,
+    searchEvents,
     getEventById,
   };
 };

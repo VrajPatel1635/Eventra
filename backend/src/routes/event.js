@@ -8,6 +8,7 @@ import {
   createEventSchema,
   listEventsQuerySchema,
   objectIdParamSchema,
+  searchEventsQuerySchema,
 } from '../schemas/event.js';
 
 const router = Router();
@@ -25,6 +26,14 @@ router.get(
   authenticate,
   validate({ query: listEventsQuerySchema }),
   eventController.listEvents
+);
+
+// Registered before /:id so "search" is never parsed as an ObjectId param.
+router.get(
+  '/search',
+  authenticate,
+  validate({ query: searchEventsQuerySchema }),
+  eventController.searchEvents
 );
 
 router.get(
