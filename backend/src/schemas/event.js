@@ -166,3 +166,16 @@ export const createEventSchema = z.object({
   ticketPrice: ticketPriceField,
   seatsAvailable: seatsAvailableField,
 });
+
+export const updateEventSchema = createEventSchema
+  .partial()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided for update',
+  });
+
+export const addSeatsSchema = z.object({
+  seats: z
+    .number({ message: 'Seats must be a number' })
+    .int('Seats must be a whole number')
+    .min(1, 'Seats must be at least 1'),
+});

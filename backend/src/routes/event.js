@@ -5,10 +5,12 @@ import { authenticate } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/role.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
 import {
+  addSeatsSchema,
   createEventSchema,
   listEventsQuerySchema,
   objectIdParamSchema,
   searchEventsQuerySchema,
+  updateEventSchema,
 } from '../schemas/event.js';
 
 const router = Router();
@@ -41,6 +43,30 @@ router.get(
   authenticate,
   validate({ params: objectIdParamSchema }),
   eventController.getEventById
+);
+
+router.put(
+  '/:id',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema, body: updateEventSchema }),
+  eventController.updateEvent
+);
+
+router.post(
+  '/:id/add-seats',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema, body: addSeatsSchema }),
+  eventController.addSeats
+);
+
+router.delete(
+  '/:id',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema }),
+  eventController.deleteEvent
 );
 
 export default router;

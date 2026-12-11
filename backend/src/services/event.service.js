@@ -22,30 +22,55 @@ export const toEventDto = (event) => {
 
 const isDuplicateKeyError = (err) => err?.code === 11000 || err?.cause?.code === 11000;
 
-export const createEventService = ({ eventRepository = defaultEventRepository } = {}) => {
-  const createEvent = async (input) => {
-    const eventCode = normalizeEventCode(input.eventCode);
-    const existing = await eventRepository.findEventByCode(eventCode);
+const normalizeEventFields = (input) => {
+  const normalized = {};
 
-    if (existing) {
+  if (input.eventCode !== undefined) normalized.eventCode = normalizeEventCode(input.eventCode);
+  if (input.name !== undefined) normalized.name = input.name.trim();
+  if (input.venue !== undefined) normalized.venue = input.venue.trim();
+  if (input.category !== undefined) normalized.category = input.category.trim().toLowerCase();
+  if (input.dateTime !== undefined) {
+    normalized.dateTime =
+      input.dateTime instanceof Date ? input.dateTime : new Date(input.dateTime);
+  }
+  if (input.ticketPrice !== undefined) normalized.ticketPrice = input.ticketPrice;
+  if (input.seatsAvailable !== undefined) normalized.seatsAvailable = input.seatsAvailable;
+
+  return normalized;
+};
+
+export const createEventService = ({
+  eventRepository = defaultEventRepository,
+  hasConfirmedBookings = eventRepository.hasConfirmedBookings,
+} = {}) => {
+  const requireEventById = async (eventId) => {
+    const event = await eventRepository.findEventById(eventId);
+    if (!event) {
+      throw new NotFoundError('Event not found');
+    }
+    return event;
+  };
+
+  const ensureUniqueEventCode = async (eventCode, { excludeEventId } = {}) => {
+    const existing = await eventRepository.findEventByCode(eventCode);
+    if (
+      existing &&
+      (!excludeEventId || String(existing._id ?? existing.id) !== String(excludeEventId))
+    ) {
       throw new ConflictError(`Event with code "${eventCode}" already exists`);
     }
+  };
+
+  const createEvent = async (input) => {
+    const payload = normalizeEventFields(input);
+    await ensureUniqueEventCode(payload.eventCode);
 
     try {
-      const created = await eventRepository.createEvent({
-        eventCode,
-        name: input.name.trim(),
-        venue: input.venue.trim(),
-        category: input.category.trim().toLowerCase(),
-        dateTime: input.dateTime instanceof Date ? input.dateTime : new Date(input.dateTime),
-        ticketPrice: input.ticketPrice,
-        seatsAvailable: input.seatsAvailable,
-      });
-
+      const created = await eventRepository.createEvent(payload);
       return toEventDto(created);
     } catch (err) {
       if (isDuplicateKeyError(err)) {
-        throw new ConflictError(`Event with code "${eventCode}" already exists`);
+        throw new ConflictError(`Event with code "${payload.eventCode}" already exists`);
       }
       throw err;
     }
@@ -59,10 +84,7 @@ export const createEventService = ({ eventRepository = defaultEventRepository } 
   };
 
   const getEventById = async (eventId) => {
-    const event = await eventRepository.findEventById(eventId);
-    if (!event) {
-      throw new NotFoundError('Event not found');
-    }
+    const event = await requireEventById(eventId);
     return toEventDto(event);
   };
 
@@ -83,11 +105,67 @@ export const createEventService = ({ eventRepository = defaultEventRepository } 
     return events.map(toEventDto);
   };
 
+  const updateEvent = async (eventId, input) => {
+    await requireEventById(eventId);
+    const updates = normalizeEventFields(input);
+
+    if (Object.keys(updates).length === 0) {
+      throw new BadRequestError('At least one field must be provided for update');
+    }
+
+    if (updates.eventCode !== undefined) {
+      await ensureUniqueEventCode(updates.eventCode, { excludeEventId: eventId });
+    }
+
+    try {
+      const updated = await eventRepository.updateEventById(eventId, updates);
+      if (!updated) {
+        throw new NotFoundError('Event not found');
+      }
+      return toEventDto(updated);
+    } catch (err) {
+      if (isDuplicateKeyError(err) && updates.eventCode) {
+        throw new ConflictError(`Event with code "${updates.eventCode}" already exists`);
+      }
+      throw err;
+    }
+  };
+
+  const addSeats = async (eventId, seats) => {
+    if (!Number.isInteger(seats) || seats < 1) {
+      throw new BadRequestError('Seats must be a positive whole number');
+    }
+
+    const updated = await eventRepository.incrementEventSeats(eventId, seats);
+    if (!updated) {
+      throw new NotFoundError('Event not found');
+    }
+    return toEventDto(updated);
+  };
+
+  const deleteEvent = async (eventId) => {
+    await requireEventById(eventId);
+
+    const activeBookingsExist = await hasConfirmedBookings(eventId);
+    if (activeBookingsExist) {
+      throw new ConflictError('Cannot delete event with active confirmed bookings');
+    }
+
+    const deleted = await eventRepository.deleteEventById(eventId);
+    if (!deleted) {
+      throw new NotFoundError('Event not found');
+    }
+    return toEventDto(deleted);
+  };
+
   return {
     createEvent,
     listEvents,
     getEventById,
     searchEvents,
+    updateEvent,
+    addSeats,
+    deleteEvent,
   };
 };
 

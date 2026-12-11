@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { BOOKING_STATUS } from '../constants/bookingStatus.js';
 import { Event } from '../models/event.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -67,4 +69,33 @@ export const createEvent = (eventData) =>
     ...eventData,
     eventCode: normalizeEventCode(eventData.eventCode),
   });
+
+export const updateEventById = (id, updateData) =>
+  Event.findByIdAndUpdate(
+    id,
+    { $set: updateData },
+    { returnDocument: 'after', runValidators: true }
+  );
+
+export const incrementEventSeats = (id, seats) =>
+  Event.findByIdAndUpdate(
+    id,
+    { $inc: { seatsAvailable: seats } },
+    { returnDocument: 'after', runValidators: true }
+  );
+
+export const deleteEventById = (id) => Event.findByIdAndDelete(id);
+
+export const hasConfirmedBookings = async (eventId) => {
+  const objectId =
+    typeof eventId === 'string' && mongoose.Types.ObjectId.isValid(eventId)
+      ? new mongoose.Types.ObjectId(eventId)
+      : eventId;
+
+  const activeBooking = await mongoose.connection
+    .collection('bookings')
+    .findOne({ event: objectId, status: BOOKING_STATUS.CONFIRMED }, { projection: { _id: 1 } });
+
+  return Boolean(activeBooking);
+};
 

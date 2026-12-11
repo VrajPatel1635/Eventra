@@ -27,11 +27,33 @@ export const createEventController = ({ eventService = defaultEventService } = {
     res.status(200).json({ event });
   };
 
+  const updateEvent = async (req, res) => {
+    const { id } = req.validated?.params ?? req.params;
+    const event = await eventService.updateEvent(id, req.body);
+    res.status(200).json({ event });
+  };
+
+  const addSeats = async (req, res) => {
+    const { id } = req.validated?.params ?? req.params;
+    const { seats } = req.validated?.body ?? req.body;
+    const event = await eventService.addSeats(id, seats);
+    res.status(200).json({ event });
+  };
+
+  const deleteEvent = async (req, res) => {
+    const { id } = req.validated?.params ?? req.params;
+    const event = await eventService.deleteEvent(id);
+    res.status(200).json({ message: 'Event deleted successfully', event });
+  };
+
   return {
     createEvent,
     listEvents,
     searchEvents,
     getEventById,
+    updateEvent,
+    addSeats,
+    deleteEvent,
   };
 };
 
