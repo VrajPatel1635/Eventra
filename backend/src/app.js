@@ -6,6 +6,7 @@ import { getDatabaseHealth } from './config/db.js';
 import { getEnv } from './config/env.js';
 import { ForbiddenError } from './errors/AppError.js';
 import { errorHandler, notFoundHandler } from './middlewares/error.middleware.js';
+import authRoutes from './routes/auth.js';
 
 const parseAllowedOrigins = (clientUrl) =>
   String(clientUrl)
@@ -42,6 +43,8 @@ export const createApp = ({ clientUrl } = {}) => {
       database: db.status,
     });
   });
+
+  app.use('/api/auth', authRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
