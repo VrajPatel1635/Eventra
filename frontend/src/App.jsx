@@ -13,6 +13,7 @@ import { ThemeProvider, useTheme } from './context/ThemeContext.jsx';
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
 const EventsDashboardPage = lazy(() => import('./pages/EventsDashboardPage.jsx'));
+const MyBookingsPage = lazy(() => import('./pages/MyBookingsPage.jsx'));
 
 function RouteLoadingFallback() {
   return (
@@ -124,16 +125,7 @@ function AppRoutes() {
 
           <Route element={<ProtectedRoute />}>
             <Route path="/events" element={<EventsDashboardPage />} />
-            <Route
-              path="/bookings"
-              element={
-                <AuthenticatedPlaceholder
-                  code="FEATURE 5.4 // QUEUED"
-                  title="My Bookings & Passes"
-                  description="Personal booking stubs, INR totals, refund state tracking, and atomic cancellations arrive in Feature 5.4."
-                />
-              }
-            />
+            <Route path="/bookings" element={<MyBookingsPage />} />
           </Route>
 
           <Route element={<ProtectedRoute requireAdmin />}>
