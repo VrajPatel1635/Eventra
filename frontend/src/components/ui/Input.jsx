@@ -1,9 +1,11 @@
+import { AlertCircle } from 'lucide-react';
 import { useId } from 'react';
 
 export function Input({
   ref,
   id,
   label,
+  labelAction,
   hint,
   error,
   prefix,
@@ -20,27 +22,34 @@ export function Input({
 
   return (
     <div className={['flex flex-col gap-1.5', className].filter(Boolean).join(' ')}>
-      {label && (
-        <label
-          htmlFor={inputId}
-          className="font-mono text-[11px] font-semibold uppercase tracking-wider text-secondary"
-        >
-          {label}
-          {required && (
-            <span className="ml-1 text-accent" aria-hidden="true">
-              *
-            </span>
+      {(label || labelAction) && (
+        <div className="flex items-center justify-between gap-2">
+          {label ? (
+            <label
+              htmlFor={inputId}
+              className="font-mono text-[11px] font-semibold uppercase tracking-wider text-secondary"
+            >
+              {label}
+              {required && (
+                <span className="ml-1 text-accent" aria-hidden="true">
+                  *
+                </span>
+              )}
+            </label>
+          ) : (
+            <span />
           )}
-        </label>
+          {labelAction}
+        </div>
       )}
 
       <div
         className={[
-          'flex items-center rounded-md border bg-surface transition-colors duration-150',
+          'min-h-10 flex items-center rounded-md border bg-surface transition-[border-color,box-shadow] duration-150',
           error
-            ? 'border-danger focus-within:border-danger focus-within:ring-1 focus-within:ring-danger'
-            : 'border-field focus-within:border-accent focus-within:ring-1 focus-within:ring-accent',
-          props.disabled ? 'bg-subtle opacity-70 cursor-not-allowed' : '',
+            ? 'border-danger focus-within:border-danger focus-within:ring-1 focus-within:ring-danger focus-within:shadow-xs'
+            : 'border-field hover:border-ink/45 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent focus-within:shadow-xs',
+          props.disabled ? 'bg-subtle opacity-70 hover:border-field cursor-not-allowed' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -72,8 +81,9 @@ export function Input({
       </div>
 
       {error ? (
-        <p id={messageId} role="alert" className="text-xs font-medium text-danger">
-          {error}
+        <p id={messageId} role="alert" className="inline-flex items-start gap-1.5 text-xs font-medium text-danger">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </p>
       ) : hint ? (
         <p id={messageId} className="text-xs text-muted">
@@ -83,4 +93,3 @@ export function Input({
     </div>
   );
 }
-

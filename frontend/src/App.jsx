@@ -16,6 +16,8 @@ const EventsDashboardPage = lazy(() => import('./pages/EventsDashboardPage.jsx')
 const MyBookingsPage = lazy(() => import('./pages/MyBookingsPage.jsx'));
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage.jsx'));
 
+const TOAST_DURATION_MS = 3000;
+
 function RouteLoadingFallback() {
   return (
     <div
@@ -51,7 +53,7 @@ function NotFoundPage() {
         <main className="ticket-surface max-w-2xl rounded-md overflow-hidden">
           <div className="p-6 sm:p-8">
             <Badge tone="danger">ERROR // 404</Badge>
-            <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-ink">
+            <h1 className="mt-4 font-display text-3xl font-bold tracking-tight text-ink">
               Ticket Stub Not Found
             </h1>
             <p className="mt-2.5 text-sm sm:text-base text-secondary leading-relaxed">
@@ -82,11 +84,15 @@ function AppRoutes() {
   return (
     <>
       <Toaster
-        position="top-right"
+        position="top-center"
         theme={theme}
+        duration={TOAST_DURATION_MS}
+        style={{ '--toast-duration': `${TOAST_DURATION_MS}ms` }}
         toastOptions={{
+          duration: TOAST_DURATION_MS,
           classNames: {
-            toast: '!bg-surface !text-ink !border !border-rule !shadow-md font-sans',
+            toast:
+              '!bg-surface !text-ink !border !border-rule !shadow-md font-sans !rounded-md !pb-4',
             title: '!font-semibold !text-ink',
             description: '!text-secondary',
           },

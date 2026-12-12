@@ -1,6 +1,7 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 const SIZE_CLASSES = {
   sm: 'max-w-md',
@@ -9,6 +10,14 @@ const SIZE_CLASSES = {
 };
 
 const TICKET_EASE = [0.22, 1, 0.36, 1];
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
 
 export function Modal({
   isOpen,
@@ -24,16 +33,44 @@ export function Modal({
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
+  const prefersReducedMotion = useReducedMotion();
+  const instant = Boolean(prefersReducedMotion);
 
   useEffect(() => {
     if (!isOpen) return undefined;
 
+    previousFocusRef.current = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         onClose?.();
+        return;
+      }
+
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR)
+        ).filter((node) => node.offsetParent !== null);
+
+        if (focusable.length === 0) {
+          event.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
@@ -46,18 +83,21 @@ export function Modal({
       window.cancelAnimationFrame(frameId);
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = previousOverflow;
+      if (previousFocusRef.current instanceof HTMLElement) {
+        previousFocusRef.current.focus();
+      }
     };
   }, [isOpen, onClose]);
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       {isOpen && (
         <motion.div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]"
-          initial={{ opacity: 0 }}
+          initial={instant ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: TICKET_EASE }}
+          transition={{ duration: instant ? 0 : 0.18, ease: TICKET_EASE }}
           onClick={closeOnBackdrop ? () => onClose?.() : undefined}
         >
           <motion.div
@@ -67,17 +107,17 @@ export function Modal({
             aria-labelledby={title ? titleId : undefined}
             aria-describedby={description ? descriptionId : undefined}
             tabIndex={-1}
-            initial={{ opacity: 0, y: 14, scale: 0.985 }}
+            initial={instant ? false : { opacity: 0, y: 14, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.985 }}
-            transition={{ duration: 0.24, ease: TICKET_EASE }}
+            exit={instant ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.985 }}
+            transition={{ duration: instant ? 0 : 0.24, ease: TICKET_EASE }}
             onClick={(event) => event.stopPropagation()}
             className={[
-              'ticket-surface w-full rounded-md overflow-hidden focus:outline-none',
+              'ticket-surface w-full max-h-[90vh] flex flex-col rounded-md overflow-hidden focus:outline-none',
               SIZE_CLASSES[size] ?? SIZE_CLASSES.md,
             ].join(' ')}
           >
-            <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
+            <div className="shrink-0 flex items-start justify-between gap-4 px-6 pt-5 pb-4">
               <div className="min-w-0">
                 {eyebrow && (
                   <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-accent">
@@ -93,7 +133,7 @@ export function Modal({
                   </h2>
                 )}
                 {description && (
-                  <p id={descriptionId} className="mt-1 text-sm text-secondary">
+                  <p id={descriptionId} className="mt-1 text-sm text-secondary leading-relaxed">
                     {description}
                   </p>
                 )}
@@ -103,16 +143,18 @@ export function Modal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close modal"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-rule bg-subtle text-secondary hover:border-field hover:text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-accent"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-rule bg-subtle text-secondary hover:border-field hover:text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="ticket-divider px-6 py-5 max-h-[70vh] overflow-y-auto">{children}</div>
+            <div className="ticket-divider flex-1 min-h-0 overflow-y-auto px-6 py-5">
+              {children}
+            </div>
 
             {footer && (
-              <div className="border-t border-rule bg-subtle/60 px-6 py-4 flex items-center justify-end gap-3">
+              <div className="shrink-0 border-t border-rule bg-subtle/60 px-6 py-4 flex items-center justify-end gap-3">
                 {footer}
               </div>
             )}
@@ -121,5 +163,10 @@ export function Modal({
       )}
     </AnimatePresence>
   );
-}
 
+  if (typeof document === 'undefined') {
+    return modalContent;
+  }
+
+  return createPortal(modalContent, document.body);
+}

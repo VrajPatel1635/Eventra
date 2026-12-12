@@ -62,7 +62,7 @@ export default function EventsDashboardPage() {
             <Badge tone="accent" dot>
               UPCOMING SCHEDULE // BOX OFFICE LEDGER
             </Badge>
-            <h1 className="mt-3 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.06] tracking-tight text-ink">
+            <h1 className="mt-3 font-display text-[clamp(2rem,4vw,3.1rem)] font-bold leading-[1.06] tracking-tight text-ink">
               Live Events & Seat Ledger
             </h1>
             <p className="mt-2.5 max-w-2xl text-sm sm:text-base text-secondary leading-relaxed">

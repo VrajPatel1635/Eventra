@@ -56,7 +56,7 @@ export default function MyBookingsPage() {
             <Badge tone="accent" dot>
               PERSONAL LEDGER // PASSES & REFUNDS
             </Badge>
-            <h1 className="mt-3 font-display text-[clamp(2rem,4vw,3.1rem)] font-extrabold leading-[1.06] tracking-tight text-ink">
+            <h1 className="mt-3 font-display text-[clamp(2rem,4vw,3.1rem)] font-bold leading-[1.06] tracking-tight text-ink">
               My Bookings & Passes
             </h1>
             <p className="mt-2.5 max-w-xl text-sm sm:text-base text-secondary leading-relaxed">

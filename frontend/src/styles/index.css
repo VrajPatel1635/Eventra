@@ -77,7 +77,7 @@
 }
 
 @theme inline {
-  --font-display: "Syne", sans-serif;
+  --font-display: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
   --font-sans: "Plus Jakarta Sans", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
 
@@ -169,6 +169,52 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-rule);
   box-shadow: var(--ticket-shadow);
+}
+
+/* Top-center Sonner toast live bottom duration indicator */
+[data-sonner-toast][data-styled="true"] {
+  --toast-bar: var(--accent);
+  background-image:
+    linear-gradient(90deg, var(--toast-bar), var(--toast-bar)),
+    linear-gradient(90deg, var(--border-rule), var(--border-rule));
+  background-repeat: no-repeat, no-repeat;
+  background-position: left bottom, left bottom;
+  background-size: 100% 3px, 100% 3px;
+}
+
+[data-sonner-toast][data-styled="true"][data-type="success"] {
+  --toast-bar: var(--status-success);
+}
+
+[data-sonner-toast][data-styled="true"][data-type="error"] {
+  --toast-bar: var(--status-danger);
+}
+
+[data-sonner-toast][data-styled="true"][data-type="warning"] {
+  --toast-bar: var(--status-warning);
+}
+
+[data-sonner-toast][data-styled="true"][data-type="info"] {
+  --toast-bar: var(--status-info);
+}
+
+[data-sonner-toast][data-styled="true"][data-mounted="true"]:not([data-type="loading"]):not([data-swipe-out="true"]):not([data-removed="true"]) {
+  animation: eventra-toast-countdown var(--toast-duration, 3000ms) linear forwards;
+}
+
+[data-sonner-toaster]:hover [data-sonner-toast][data-styled="true"],
+[data-sonner-toast][data-styled="true"][data-expanded="true"],
+[data-sonner-toast][data-styled="true"]:hover {
+  animation-play-state: paused !important;
+}
+
+@keyframes eventra-toast-countdown {
+  from {
+    background-size: 100% 3px, 100% 3px;
+  }
+  to {
+    background-size: 0% 3px, 100% 3px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
