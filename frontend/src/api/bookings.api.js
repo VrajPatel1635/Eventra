@@ -6,9 +6,10 @@ export const bookingsApi = {
     return response.data;
   },
 
-  getMyBookings: async ({ page, limit } = {}) => {
+  getMyBookings: async ({ page, limit } = {}, config = {}) => {
     const response = await apiClient.get('/bookings/me', {
       params: cleanQueryParams({ page, limit }),
+      signal: config.signal,
     });
     return response.data;
   },

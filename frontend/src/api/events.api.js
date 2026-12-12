@@ -1,16 +1,18 @@
 import { apiClient, cleanQueryParams } from './client.js';
 
 export const eventsApi = {
-  listEvents: async ({ includePast, page, limit } = {}) => {
+  listEvents: async ({ includePast, page, limit } = {}, config = {}) => {
     const response = await apiClient.get('/events', {
       params: cleanQueryParams({ includePast, page, limit }),
+      signal: config.signal,
     });
     return response.data;
   },
 
-  searchEvents: async (filters = {}) => {
+  searchEvents: async (filters = {}, config = {}) => {
     const response = await apiClient.get('/events/search', {
       params: cleanQueryParams(filters),
+      signal: config.signal,
     });
     return response.data;
   },

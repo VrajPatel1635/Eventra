@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, Eye, EyeOff, Ticket } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { BrandLogo } from '../layout/BrandLogo.jsx';
 import { ThemeToggle } from '../layout/ThemeToggle.jsx';
 import { Input } from '../ui/Input.jsx';
 
@@ -9,18 +11,18 @@ const BARCODE_BARS = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2];
 export function AuthTopBar({ routeStamp = 'ADMIT // ACCESS' }) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-5">
-      <div className="flex items-center gap-3">
-        <span className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-accent text-accent-ink">
-          <Ticket className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <div>
-          <p className="font-display text-lg font-extrabold tracking-tight leading-none text-ink">
-            EVENTRA
-          </p>
-          <p className="mt-1 font-mono text-[10px] font-medium uppercase tracking-widest text-muted">
-            {routeStamp}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center gap-3.5">
+        <Link
+          to="/login"
+          aria-label="Eventra home"
+          className="inline-flex items-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent rounded-md"
+        >
+          <BrandLogo />
+        </Link>
+        <span className="hidden sm:inline-block h-5 w-px bg-rule" aria-hidden="true" />
+        <p className="font-mono text-[11px] font-medium uppercase tracking-widest text-muted">
+          {routeStamp}
+        </p>
       </div>
 
       <ThemeToggle />

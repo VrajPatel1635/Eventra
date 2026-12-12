@@ -101,3 +101,48 @@ export const resolveAuthRedirectTarget = (fromLocation, fallback = '/events') =>
   }
   return `${fromLocation.pathname}${fromLocation.search || ''}`;
 };
+
+export const getEventFilterError = (filters = {}) => {
+  const { startDate, endDate, minPrice, maxPrice } = filters;
+
+  if (startDate && endDate && new Date(startDate) > new Date(endDate)) {
+    return 'Start date cannot be after end date';
+  }
+
+  const hasMin = String(minPrice ?? '').trim() !== '';
+  const hasMax = String(maxPrice ?? '').trim() !== '';
+  const parsedMin = hasMin ? Number(minPrice) : null;
+  const parsedMax = hasMax ? Number(maxPrice) : null;
+
+  if (hasMin && (!Number.isFinite(parsedMin) || parsedMin < 0)) {
+    return 'Minimum INR price cannot be negative';
+  }
+
+  if (hasMax && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
+    return 'Maximum INR price cannot be negative';
+  }
+
+  if (parsedMin !== null && parsedMax !== null && parsedMin > parsedMax) {
+    return 'Minimum INR price cannot exceed maximum INR price';
+  }
+
+  return '';
+};
+
+export const validateTicketSelection = (rawValue, seatsAvailable) => {
+  const trimmed = String(rawValue ?? '').trim();
+  if (!trimmed) return 'Enter number of tickets';
+
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return 'Ticket count must be a whole number of at least 1';
+  }
+
+  if (typeof seatsAvailable === 'number' && parsed > seatsAvailable) {
+    return seatsAvailable === 0
+      ? 'This event is sold out'
+      : `Only ${seatsAvailable} seat(s) remaining`;
+  }
+
+  return '';
+};

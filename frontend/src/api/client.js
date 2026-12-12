@@ -41,6 +41,12 @@ export const cleanQueryParams = (params = {}) => {
   return cleaned;
 };
 
+export const isRequestCanceled = (error) =>
+  axios.isCancel(error) ||
+  error?.code === 'ERR_CANCELED' ||
+  error?.name === 'CanceledError' ||
+  error?.name === 'AbortError';
+
 export const getApiErrorMessage = (error, fallback = 'Something went wrong. Please try again.') => {
   const firstValidationError = error?.response?.data?.errors?.[0]?.message;
   if (firstValidationError) return firstValidationError;
