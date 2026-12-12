@@ -1,15 +1,18 @@
 import { MotionConfig } from 'framer-motion';
-import { Moon, Sun, Ticket } from 'lucide-react';
+import { Ticket } from 'lucide-react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { GuestOnlyRoute, ProtectedRoute } from './components/layout/ProtectedRoute.jsx';
+import { ThemeToggle } from './components/layout/ThemeToggle.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { Button } from './components/ui/Button.jsx';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.jsx';
+import LoginPage from './pages/LoginPage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
 
 function RoutePlaceholder({ code, title, description, badgeTone = 'accent' }) {
-  const { isDark, toggleTheme } = useTheme();
+  const { isDark } = useTheme();
   const { user, isAuthenticated, logout } = useAuth();
 
   return (
@@ -36,24 +39,7 @@ function RoutePlaceholder({ code, title, description, badgeTone = 'accent' }) {
                 {user?.name} · {user?.role}
               </Badge>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${isDark ? 'light' : 'dark'} theme`}
-            >
-              {isDark ? (
-                <>
-                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                  Light
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                  Dark
-                </>
-              )}
-            </Button>
+            <ThemeToggle />
             {isAuthenticated && (
               <Button variant="ghost" size="sm" onClick={logout}>
                 Sign out
@@ -159,26 +145,8 @@ function AppRoutes() {
         <Route path="/" element={<Navigate to="/events" replace />} />
 
         <Route element={<GuestOnlyRoute />}>
-          <Route
-            path="/login"
-            element={
-              <RoutePlaceholder
-                code="FEATURE 5.2 // NEXT"
-                title="Box Office Sign In"
-                description="Sign-in experience with rotating httpOnly refresh session and validation is scheduled next in Feature 5.2."
-              />
-            }
-          />
-          <Route
-            path="/register"
-            element={
-              <RoutePlaceholder
-                code="FEATURE 5.2 // NEXT"
-                title="Create Attendee Pass"
-                description="Account registration flow and editorial onboarding screen are scheduled next in Feature 5.2."
-              />
-            }
-          />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
         </Route>
 
         <Route element={<ProtectedRoute />}>

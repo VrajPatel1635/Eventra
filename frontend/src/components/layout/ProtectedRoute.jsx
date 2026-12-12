@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { ROLES } from '../../utils/constants.js';
+import { resolveAuthRedirectTarget } from '../../utils/validators.js';
 
 function SessionBootstrapScreen() {
   return (
@@ -58,8 +59,7 @@ export function GuestOnlyRoute({ children }) {
   }
 
   if (isAuthenticated) {
-    const redirectTo = location.state?.from?.pathname || '/events';
-    return <Navigate to={redirectTo} replace />;
+    return <Navigate to={resolveAuthRedirectTarget(location.state?.from)} replace />;
   }
 
   return children ?? <Outlet />;
