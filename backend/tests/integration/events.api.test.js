@@ -2,8 +2,10 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
-import { BOOKING_STATUS } from '../../src/constants/bookingStatus.js';
+import { BOOKING_STATUS, CANCELLATION_ACTORS } from '../../src/constants/bookingStatus.js';
+import { EVENT_STATUS } from '../../src/constants/eventStatus.js';
 import { ROLES } from '../../src/constants/roles.js';
+import { Booking } from '../../src/models/booking.js';
 import { Event } from '../../src/models/event.js';
 import {
   clearTestDatabase,
@@ -57,6 +59,8 @@ describe('Events API integration — POST /api/events', () => {
       dateTime: '2027-06-15T19:30:00.000Z',
       ticketPrice: payload.ticketPrice,
       seatsAvailable: payload.seatsAvailable,
+      status: EVENT_STATUS.SCHEDULED,
+      cancelledAt: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -676,6 +680,135 @@ describe('Events API integration — PUT, add-seats & DELETE /api/events/:id', (
     expect(deleteRes.status).toBe(200);
     expect(deleteRes.body.event.id).toBe(String(deletableEvent._id));
     expect(await Event.findById(deletableEvent._id)).toBeNull();
+  });
+
+  it('POST /api/events/:id/cancel cancels event, cascades only confirmed bookings, hides from public list/search, and blocks book/add-seats', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+    const { accessToken: otherUserToken } = await seedAuthenticatedUser({
+      email: 'user2@eventra.local',
+      role: ROLES.USER,
+    });
+
+    const targetEvent = await seedTestEvent({
+      eventCode: 'EVT-ADMIN-CANCEL',
+      name: 'Rainout Show',
+      ticketPrice: 1200,
+      seatsAvailable: 20,
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+    const activeEvent = await seedTestEvent({
+      eventCode: 'EVT-STILL-ON',
+      name: 'Active Show',
+      dateTime: new Date(Date.now() + 172_800_000),
+    });
+
+    const b1Res = await request(app)
+      .post(`/api/events/${targetEvent._id}/book`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ tickets: 2 });
+    const b2Res = await request(app)
+      .post(`/api/events/${targetEvent._id}/book`)
+      .set('Authorization', `Bearer ${otherUserToken}`)
+      .send({ tickets: 3 });
+
+    // User 2 cancels their booking first; admin cascade must preserve user-cancelled audit fields
+    await request(app)
+      .post(`/api/bookings/${b2Res.body.booking.id}/cancel`)
+      .set('Authorization', `Bearer ${otherUserToken}`);
+
+    // Unauthenticated & non-admin RBAC checks
+    expect((await request(app).post(`/api/events/${targetEvent._id}/cancel`)).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post(`/api/events/${targetEvent._id}/cancel`)
+          .set('Authorization', `Bearer ${userToken}`)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post('/api/events/bad-id/cancel')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/events/507f1f77bcf86cd799439099/cancel')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(404);
+
+    const cancelRes = await request(app)
+      .post(`/api/events/${targetEvent._id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.event.status).toBe(EVENT_STATUS.CANCELLED);
+    expect(cancelRes.body.event.cancelledAt).toEqual(expect.any(String));
+    expect(cancelRes.body.cancelledBookingsCount).toBe(1);
+
+    // Double-cancel returns 409
+    const secondCancel = await request(app)
+      .post(`/api/events/${targetEvent._id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(secondCancel.status).toBe(409);
+
+    // Booking records preserved with accurate audit trail & INR totalPrice
+    const cascadedBooking = await Booking.findById(b1Res.body.booking.id);
+    expect(cascadedBooking.status).toBe(BOOKING_STATUS.CANCELLED);
+    expect(cascadedBooking.cancelledBy).toBe(CANCELLATION_ACTORS.ADMIN);
+    expect(cascadedBooking.cancellationReason).toBe('Event cancelled by admin');
+    expect(cascadedBooking.cancelledAt).toBeInstanceOf(Date);
+    expect(cascadedBooking.totalPrice).toBe(2400);
+    expect(cascadedBooking.currency).toBe('INR');
+
+    const userCancelledBooking = await Booking.findById(b2Res.body.booking.id);
+    expect(userCancelledBooking.cancelledBy).toBe(CANCELLATION_ACTORS.USER);
+
+    // Excluded from public list and search, still visible to admin with ?includePast=true
+    const publicList = await request(app)
+      .get('/api/events')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(publicList.body.events.map((e) => e.eventCode)).toEqual(['EVT-STILL-ON']);
+
+    const searchList = await request(app)
+      .get('/api/events/search')
+      .query({ name: 'Show' })
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(searchList.body.events.map((e) => e.eventCode)).toEqual(['EVT-STILL-ON']);
+
+    const adminList = await request(app)
+      .get('/api/events?includePast=true')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminList.body.events.map((e) => e.eventCode)).toEqual([
+      'EVT-ADMIN-CANCEL',
+      'EVT-STILL-ON',
+    ]);
+    expect(adminList.body.events[0].status).toBe(EVENT_STATUS.CANCELLED);
+
+    // Rejects booking & add-seats on cancelled event
+    const bookCancelled = await request(app)
+      .post(`/api/events/${targetEvent._id}/book`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ tickets: 1 });
+    expect(bookCancelled.status).toBe(409);
+
+    const addSeatsCancelled = await request(app)
+      .post(`/api/events/${targetEvent._id}/add-seats`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ seats: 10 });
+    expect(addSeatsCancelled.status).toBe(409);
+
+    expect(activeEvent).toBeDefined();
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EVENT_CATEGORIES } from '../../src/constants/eventCategories.js';
+import { EVENT_STATUS } from '../../src/constants/eventStatus.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../src/errors/AppError.js';
 import { buildEventSearchFilter } from '../../src/repositories/event.repository.js';
@@ -46,8 +47,23 @@ const createMockEventRepository = () => ({
     dateTime: new Date('2027-07-20T18:00:00.000Z'),
     ticketPrice: 750,
     seatsAvailable: 80,
+    status: EVENT_STATUS.SCHEDULED,
+    cancelledAt: null,
+  })),
+  cancelScheduledEvent: vi.fn(async (id, { cancelledAt } = {}) => ({
+    _id: id,
+    eventCode: 'EVT-01',
+    name: 'Jazz Night',
+    venue: 'Main Hall',
+    category: EVENT_CATEGORIES.CONCERT,
+    dateTime: new Date('2027-07-20T18:00:00.000Z'),
+    ticketPrice: 750,
+    seatsAvailable: 80,
+    status: EVENT_STATUS.CANCELLED,
+    cancelledAt: cancelledAt ?? new Date('2026-01-02T00:00:00.000Z'),
   })),
   hasConfirmedBookings: vi.fn().mockResolvedValue(false),
+  cancelConfirmedBookingsForEvent: vi.fn().mockResolvedValue({ modifiedCount: 2 }),
 });
 
 const validEventInput = {
@@ -85,6 +101,8 @@ describe('toEventDto serializer', () => {
       dateTime: new Date('2027-07-20T18:00:00.000Z'),
       ticketPrice: 500,
       seatsAvailable: 50,
+      status: EVENT_STATUS.SCHEDULED,
+      cancelledAt: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       updatedAt: new Date('2026-01-01T00:00:00.000Z'),
     });
@@ -239,6 +257,7 @@ describe('buildEventSearchFilter & EventService.searchEvents', () => {
       category: 'concert',
       dateTime: { $gt: now },
       ticketPrice: { $gte: 100, $lte: 1000 },
+      status: { $ne: EVENT_STATUS.CANCELLED },
     });
   });
 
@@ -255,6 +274,7 @@ describe('buildEventSearchFilter & EventService.searchEvents', () => {
 
     expect(filter).toEqual({
       dateTime: { $gte: startDate, $lte: endDate },
+      status: { $ne: EVENT_STATUS.CANCELLED },
     });
   });
 
@@ -382,7 +402,8 @@ describe('EventService.addSeats', () => {
 
     expect(eventRepository.incrementEventSeats).toHaveBeenCalledWith(
       '507f1f77bcf86cd799439021',
-      50
+      50,
+      { requireScheduled: true }
     );
     expect(updated.seatsAvailable).toBe(130);
   });
@@ -401,6 +422,20 @@ describe('EventService.addSeats', () => {
     await expect(
       eventService.addSeats('507f1f77bcf86cd799439099', 10)
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('rejects adding seats to a cancelled event with ConflictError', async () => {
+    const eventRepository = createMockEventRepository();
+    eventRepository.incrementEventSeats.mockResolvedValue(null);
+    eventRepository.findEventById.mockResolvedValue({
+      _id: '507f1f77bcf86cd799439021',
+      status: EVENT_STATUS.CANCELLED,
+    });
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.addSeats('507f1f77bcf86cd799439021', 10)
+    ).rejects.toBeInstanceOf(ConflictError);
   });
 });
 
@@ -437,6 +472,62 @@ describe('EventService.deleteEvent', () => {
 
     await expect(
       eventService.deleteEvent('507f1f77bcf86cd799439099')
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('EventService.cancelEvent', () => {
+  it('atomically marks event cancelled and cascades cancellation to confirmed bookings', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    const cancelConfirmedBookingsForEvent = vi.fn().mockResolvedValue({ modifiedCount: 3 });
+
+    const eventService = createEventService({
+      eventRepository,
+      cancelConfirmedBookingsForEvent,
+    });
+
+    const result = await eventService.cancelEvent(eventId);
+
+    expect(eventRepository.cancelScheduledEvent).toHaveBeenCalledWith(eventId, {
+      cancelledAt: expect.any(Date),
+    });
+    expect(cancelConfirmedBookingsForEvent).toHaveBeenCalledWith(eventId, {
+      cancelledAt: expect.any(Date),
+    });
+    expect(result.event.status).toBe(EVENT_STATUS.CANCELLED);
+    expect(result.event.cancelledAt).toBeInstanceOf(Date);
+    expect(result.cancelledBookingsCount).toBe(3);
+  });
+
+  it('throws ConflictError when event is already cancelled without cascading twice', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.cancelScheduledEvent.mockResolvedValue(null);
+    eventRepository.findEventById.mockResolvedValue({
+      _id: eventId,
+      status: EVENT_STATUS.CANCELLED,
+    });
+    const cancelConfirmedBookingsForEvent = vi.fn();
+
+    const eventService = createEventService({
+      eventRepository,
+      cancelConfirmedBookingsForEvent,
+    });
+
+    await expect(eventService.cancelEvent(eventId)).rejects.toBeInstanceOf(ConflictError);
+    expect(cancelConfirmedBookingsForEvent).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError when event does not exist', async () => {
+    const eventRepository = createMockEventRepository();
+    eventRepository.cancelScheduledEvent.mockResolvedValue(null);
+    eventRepository.findEventById.mockResolvedValue(null);
+
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.cancelEvent('507f1f77bcf86cd799439099')
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 });
