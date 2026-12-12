@@ -2,7 +2,11 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
-import { BOOKING_STATUS, CANCELLATION_ACTORS } from '../../src/constants/bookingStatus.js';
+import {
+  BOOKING_STATUS,
+  CANCELLATION_ACTORS,
+  REFUND_STATUS,
+} from '../../src/constants/bookingStatus.js';
 import { EVENT_STATUS } from '../../src/constants/eventStatus.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { Booking } from '../../src/models/booking.js';
@@ -196,6 +200,7 @@ describe('Events API integration — GET /api/events & GET /api/events/:id', () 
       .set('Authorization', `Bearer ${userToken}`);
 
     expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('pagination');
     expect(res.body.events.map((e) => e.eventCode)).toEqual(['EVT-SOONER', 'EVT-LATER']);
   });
 
@@ -808,7 +813,292 @@ describe('Events API integration — PUT, add-seats & DELETE /api/events/:id', (
       .send({ seats: 10 });
     expect(addSeatsCancelled.status).toBe(409);
 
+    // Rejects PUT /api/events/:id on cancelled event with 409 and preserves fields
+    const updateCancelled = await request(app)
+      .put(`/api/events/${targetEvent._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Should Not Update Cancelled Event' });
+    expect(updateCancelled.status).toBe(409);
+    expect(updateCancelled.body.message).toBe('Cannot update a cancelled event');
+    expect((await Event.findById(targetEvent._id)).name).toBe('Rainout Show');
+
     expect(activeEvent).toBeDefined();
+  });
+
+  it('supports optional pagination (?page=&limit=, max 100) on GET /api/events and GET /api/events/search', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const { accessToken: userToken } = await seedAuthenticatedUser({
+      email: 'user@eventra.local',
+      role: ROLES.USER,
+    });
+
+    await seedTestEvent({
+      eventCode: 'EVT-PG-PAST',
+      name: 'Past Summit',
+      dateTime: new Date(Date.now() - 86_400_000),
+    });
+    for (let i = 1; i <= 5; i += 1) {
+      await seedTestEvent({
+        eventCode: `EVT-PG-${i}`,
+        name: `Indie Night ${i}`,
+        category: i <= 4 ? 'concert' : 'workshop',
+        dateTime: new Date(Date.now() + i * 86_400_000),
+      });
+    }
+
+    // Without page/limit: returns { events } without pagination key
+    const unpagedRes = await request(app)
+      .get('/api/events')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(unpagedRes.status).toBe(200);
+    expect(unpagedRes.body).not.toHaveProperty('pagination');
+    expect(unpagedRes.body.events).toHaveLength(5);
+
+    const listPage2 = await request(app)
+      .get('/api/events?page=2&limit=2')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(listPage2.status).toBe(200);
+    expect(listPage2.body.events.map((e) => e.eventCode)).toEqual(['EVT-PG-3', 'EVT-PG-4']);
+    expect(listPage2.body.pagination).toEqual({
+      page: 2,
+      limit: 2,
+      total: 5,
+      totalPages: 3,
+    });
+
+    const adminPaged = await request(app)
+      .get('/api/events?includePast=true&limit=2')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminPaged.status).toBe(200);
+    expect(adminPaged.body.events.map((e) => e.eventCode)).toEqual(['EVT-PG-PAST', 'EVT-PG-1']);
+    expect(adminPaged.body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 6,
+      totalPages: 3,
+    });
+
+    const searchUnpaged = await request(app)
+      .get('/api/events/search?category=concert')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(searchUnpaged.status).toBe(200);
+    expect(searchUnpaged.body).not.toHaveProperty('pagination');
+    expect(searchUnpaged.body.events).toHaveLength(4);
+
+    const searchPaged = await request(app)
+      .get('/api/events/search?category=concert&page=2&limit=3')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(searchPaged.status).toBe(200);
+    expect(searchPaged.body.events.map((e) => e.eventCode)).toEqual(['EVT-PG-4']);
+    expect(searchPaged.body.pagination).toEqual({
+      page: 2,
+      limit: 3,
+      total: 4,
+      totalPages: 2,
+    });
+
+    for (const endpoint of ['/api/events', '/api/events/search']) {
+      for (const badQuery of ['?page=0', '?page=-1', '?page=1.5', '?limit=0', '?limit=101', '?limit=abc']) {
+        const badRes = await request(app)
+          .get(`${endpoint}${badQuery}`)
+          .set('Authorization', `Bearer ${userToken}`);
+        expect(badRes.status).toBe(400);
+      }
+    }
+  });
+
+  it('GET /api/events/:id/bookings & POST /api/events/:id/process-refunds manage 3-state refunds and safe admin summaries', async () => {
+    const { accessToken: adminToken } = await seedAuthenticatedUser({
+      name: 'Admin User',
+      email: 'admin@eventra.local',
+      role: ROLES.ADMIN,
+    });
+    const { user: priya, accessToken: priyaToken } = await seedAuthenticatedUser({
+      name: 'Priya Nair',
+      email: 'priya@eventra.local',
+      role: ROLES.USER,
+    });
+    const { accessToken: arjunToken } = await seedAuthenticatedUser({
+      name: 'Arjun Mehta',
+      email: 'arjun@eventra.local',
+      role: ROLES.USER,
+    });
+    const { accessToken: kavyaToken } = await seedAuthenticatedUser({
+      name: 'Kavya Rao',
+      email: 'kavya@eventra.local',
+      role: ROLES.USER,
+    });
+
+    const event = await seedTestEvent({
+      eventCode: 'EVT-REFUND-OPS',
+      name: 'Monsoon Fest',
+      ticketPrice: 0,
+      seatsAvailable: 50,
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+
+    // Free booking cancelled by user -> stays 'not_applicable'
+    const freeBook = await request(app)
+      .post(`/api/events/${event._id}/book`)
+      .set('Authorization', `Bearer ${priyaToken}`)
+      .send({ tickets: 2 });
+    await request(app)
+      .post(`/api/bookings/${freeBook.body.booking.id}/cancel`)
+      .set('Authorization', `Bearer ${priyaToken}`);
+
+    // Update price to 1000 INR for subsequent bookings
+    await request(app)
+      .put(`/api/events/${event._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ ticketPrice: 1000 });
+
+    const paidCancelBook = await request(app)
+      .post(`/api/events/${event._id}/book`)
+      .set('Authorization', `Bearer ${arjunToken}`)
+      .send({ tickets: 2 });
+    const paidKeepBook = await request(app)
+      .post(`/api/events/${event._id}/book`)
+      .set('Authorization', `Bearer ${kavyaToken}`)
+      .send({ tickets: 3 });
+
+    // Arjun cancels paid booking -> refundStatus becomes 'pending'
+    await request(app)
+      .post(`/api/bookings/${paidCancelBook.body.booking.id}/cancel`)
+      .set('Authorization', `Bearer ${arjunToken}`);
+
+    // Auth / RBAC / ObjectId / 404 checks
+    expect((await request(app).get(`/api/events/${event._id}/bookings`)).status).toBe(401);
+    expect((await request(app).post(`/api/events/${event._id}/process-refunds`)).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .get(`/api/events/${event._id}/bookings`)
+          .set('Authorization', `Bearer ${priyaToken}`)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post(`/api/events/${event._id}/process-refunds`)
+          .set('Authorization', `Bearer ${priyaToken}`)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .get('/api/events/bad-id/bookings')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/api/events/bad-id/process-refunds')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .get('/api/events/507f1f77bcf86cd799439099/bookings')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post('/api/events/507f1f77bcf86cd799439099/process-refunds')
+          .set('Authorization', `Bearer ${adminToken}`)
+      ).status
+    ).toBe(404);
+
+    // Check bookings roster & summary BEFORE admin cancels event
+    const rosterBeforeCancel = await request(app)
+      .get(`/api/events/${event._id}/bookings`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(rosterBeforeCancel.status).toBe(200);
+    expect(JSON.stringify(rosterBeforeCancel.body)).not.toContain('passwordHash');
+    expect(rosterBeforeCancel.body.event.id).toBe(String(event._id));
+    expect(rosterBeforeCancel.body.bookings).toHaveLength(3);
+    expect(rosterBeforeCancel.body.bookings[2].userDetails).toEqual({
+      id: String(priya._id),
+      name: 'Priya Nair',
+      email: 'priya@eventra.local',
+    });
+    expect(rosterBeforeCancel.body.summary).toEqual({
+      confirmedCount: 1,
+      cancelledCount: 2,
+      ticketsSold: 3,
+      confirmedRevenueInr: 3000,
+      pendingRefundCount: 1,
+      pendingRefundAmountInr: 2000,
+      processedRefundAmountInr: 0,
+    });
+
+    // Admin cancels the event -> Kavya's confirmed paid booking cascades to cancelled + refundStatus 'pending'
+    const cancelRes = await request(app)
+      .post(`/api/events/${event._id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cancelRes.status).toBe(200);
+
+    const kavyaAfterCancel = await Booking.findById(paidKeepBook.body.booking.id);
+    expect(kavyaAfterCancel.status).toBe(BOOKING_STATUS.CANCELLED);
+    expect(kavyaAfterCancel.cancelledBy).toBe(CANCELLATION_ACTORS.ADMIN);
+    expect(kavyaAfterCancel.refundStatus).toBe(REFUND_STATUS.PENDING);
+
+    const freeAfterCancel = await Booking.findById(freeBook.body.booking.id);
+    expect(freeAfterCancel.refundStatus).toBe(REFUND_STATUS.NOT_APPLICABLE);
+
+    // Concurrent double-click on POST /api/events/:id/process-refunds processes both pending refunds once
+    const [refundResA, refundResB] = await Promise.all([
+      request(app)
+        .post(`/api/events/${event._id}/process-refunds`)
+        .set('Authorization', `Bearer ${adminToken}`),
+      request(app)
+        .post(`/api/events/${event._id}/process-refunds`)
+        .set('Authorization', `Bearer ${adminToken}`),
+    ]);
+
+    expect(refundResA.status).toBe(200);
+    expect(refundResB.status).toBe(200);
+    const counts = [refundResA.body.processedCount, refundResB.body.processedCount].sort(
+      (a, b) => a - b
+    );
+    expect(counts).toEqual([0, 2]);
+    const winnerBody = refundResA.body.processedCount === 2 ? refundResA.body : refundResB.body;
+    expect(winnerBody.eventId).toBe(String(event._id));
+    expect(winnerBody.refundedAt).toEqual(expect.any(String));
+
+    const loserBody = refundResA.body.processedCount === 0 ? refundResA.body : refundResB.body;
+    expect(loserBody.refundedAt).toBeNull();
+
+    // Free cancelled booking stays 'not_applicable', paid ones become 'processed' with refundedAt
+    expect((await Booking.findById(freeBook.body.booking.id)).refundStatus).toBe(
+      REFUND_STATUS.NOT_APPLICABLE
+    );
+    expect((await Booking.findById(paidCancelBook.body.booking.id)).refundStatus).toBe(
+      REFUND_STATUS.PROCESSED
+    );
+    expect((await Booking.findById(paidKeepBook.body.booking.id)).refundedAt).toBeInstanceOf(Date);
+
+    // Summary after refunds reflect zero pending refunds and 5000 INR processed
+    const rosterAfterRefunds = await request(app)
+      .get(`/api/events/${event._id}/bookings`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(rosterAfterRefunds.status).toBe(200);
+    expect(rosterAfterRefunds.body.summary).toEqual({
+      confirmedCount: 0,
+      cancelledCount: 3,
+      ticketsSold: 0,
+      confirmedRevenueInr: 0,
+      pendingRefundCount: 0,
+      pendingRefundAmountInr: 0,
+      processedRefundAmountInr: 5000,
+    });
   });
 });
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { UnauthorizedError } from '../../src/errors/AppError.js';
+import { BadRequestError, UnauthorizedError } from '../../src/errors/AppError.js';
+import {
+  buildPaginationMeta,
+  DEFAULT_LIMIT,
+  formatPaginatedResponse,
+  MAX_LIMIT,
+  resolvePagination,
+} from '../../src/utils/pagination.js';
 import {
   getClearRefreshCookieOptions,
   getRefreshCookieName,
@@ -128,6 +135,57 @@ describe('Regex utilities', () => {
     expect(pattern.test(raw)).toBe(true);
     expect(pattern.test('Rock Live VIP 2027')).toBe(false);
     expect(escapeRegex('simple query')).toBe('simple query');
+  });
+});
+
+describe('Pagination utilities', () => {
+  it('returns null when both page and limit are omitted', () => {
+    expect(resolvePagination()).toBeNull();
+    expect(resolvePagination({})).toBeNull();
+  });
+
+  it('defaults omitted side when only page or limit is provided and caps limit at MAX_LIMIT', () => {
+    expect(MAX_LIMIT).toBe(100);
+    expect(DEFAULT_LIMIT).toBe(20);
+    expect(resolvePagination({ page: 3 })).toEqual({ page: 3, limit: 20, skip: 40 });
+    expect(resolvePagination({ limit: 15 })).toEqual({ page: 1, limit: 15, skip: 0 });
+    expect(resolvePagination({ page: 2, limit: 100 })).toEqual({ page: 2, limit: 100, skip: 100 });
+  });
+
+  it('throws BadRequestError for invalid page or limit exceeding MAX_LIMIT', () => {
+    for (const invalid of [{ page: 0 }, { page: -1 }, { page: 1.5 }, { limit: 0 }, { limit: 101 }]) {
+      expect(() => resolvePagination(invalid)).toThrow(BadRequestError);
+    }
+  });
+
+  it('builds pagination metadata and formats paginated vs unpaginated responses', () => {
+    expect(buildPaginationMeta({ page: 1, limit: 10, total: 0 })).toEqual({
+      page: 1,
+      limit: 10,
+      total: 0,
+      totalPages: 0,
+    });
+    expect(buildPaginationMeta({ page: 2, limit: 10, total: 25 })).toEqual({
+      page: 2,
+      limit: 10,
+      total: 25,
+      totalPages: 3,
+    });
+
+    const mapper = (x) => ({ id: x });
+    expect(formatPaginatedResponse(['a', 'b'], 'events', mapper)).toEqual({
+      events: [{ id: 'a' }, { id: 'b' }],
+    });
+    expect(
+      formatPaginatedResponse(
+        { items: ['a'], pagination: { page: 2, limit: 1, total: 2, totalPages: 2 } },
+        'bookings',
+        mapper
+      )
+    ).toEqual({
+      bookings: [{ id: 'a' }],
+      pagination: { page: 2, limit: 1, total: 2, totalPages: 2 },
+    });
   });
 });
 

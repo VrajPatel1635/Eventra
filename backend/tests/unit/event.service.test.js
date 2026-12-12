@@ -182,18 +182,34 @@ describe('EventService.listEvents', () => {
     ]);
     const eventService = createEventService({ eventRepository });
 
-    const events = await eventService.listEvents({
+    const result = await eventService.listEvents({
       includePast: true,
       role: ROLES.USER,
     });
 
     expect(eventRepository.findEvents).toHaveBeenCalledWith({ includePast: false });
-    expect(events).toHaveLength(1);
-    expect(events[0].id).toBe('evt-1');
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0].id).toBe('evt-1');
+    expect(result).not.toHaveProperty('pagination');
   });
 
-  it('passes includePast=true to repository only when caller is admin', async () => {
+  it('passes includePast=true to repository only when caller is admin and forwards optional pagination', async () => {
     const eventRepository = createMockEventRepository();
+    eventRepository.findEvents.mockResolvedValueOnce([]).mockResolvedValueOnce({
+      items: [
+        {
+          _id: 'evt-page-2',
+          eventCode: 'EVT-02',
+          name: 'Page 2 Concert',
+          venue: 'Arena',
+          category: EVENT_CATEGORIES.CONCERT,
+          dateTime: new Date('2027-08-01T18:00:00.000Z'),
+          ticketPrice: 999,
+          seatsAvailable: 40,
+        },
+      ],
+      pagination: { page: 2, limit: 5, total: 6, totalPages: 2 },
+    });
     const eventService = createEventService({ eventRepository });
 
     await eventService.listEvents({
@@ -202,6 +218,22 @@ describe('EventService.listEvents', () => {
     });
 
     expect(eventRepository.findEvents).toHaveBeenCalledWith({ includePast: true });
+
+    const paged = await eventService.listEvents({
+      includePast: true,
+      role: ROLES.ADMIN,
+      page: 2,
+      limit: 5,
+    });
+
+    expect(eventRepository.findEvents).toHaveBeenLastCalledWith({
+      includePast: true,
+      pagination: { page: 2, limit: 5, skip: 5 },
+    });
+    expect(paged).toEqual({
+      events: [expect.objectContaining({ id: 'evt-page-2' })],
+      pagination: { page: 2, limit: 5, total: 6, totalPages: 2 },
+    });
   });
 });
 
@@ -294,14 +326,48 @@ describe('buildEventSearchFilter & EventService.searchEvents', () => {
     ]);
     const eventService = createEventService({ eventRepository });
 
-    const results = await eventService.searchEvents({ category: 'concert', maxPrice: 600 });
+    const result = await eventService.searchEvents({ category: 'concert', maxPrice: 600 });
 
     expect(eventRepository.searchEvents).toHaveBeenCalledWith({
       category: 'concert',
       maxPrice: 600,
     });
-    expect(results).toHaveLength(1);
-    expect(results[0].id).toBe('evt-search-1');
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0].id).toBe('evt-search-1');
+    expect(result).not.toHaveProperty('pagination');
+  });
+
+  it('forwards pagination without polluting Mongo search filters when page or limit is provided', async () => {
+    const eventRepository = createMockEventRepository();
+    eventRepository.searchEvents.mockResolvedValue({
+      items: [
+        {
+          _id: 'evt-search-p1',
+          eventCode: 'EVT-99',
+          name: 'Synth Night',
+          venue: 'Loft',
+          category: EVENT_CATEGORIES.CONCERT,
+          dateTime: new Date('2027-06-15T19:00:00.000Z'),
+          ticketPrice: 500,
+          seatsAvailable: 20,
+        },
+      ],
+      pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+    });
+    const eventService = createEventService({ eventRepository });
+
+    const result = await eventService.searchEvents({
+      category: 'concert',
+      page: 1,
+      limit: 10,
+    });
+
+    expect(eventRepository.searchEvents).toHaveBeenCalledWith(
+      { category: 'concert' },
+      { pagination: { page: 1, limit: 10, skip: 0 } }
+    );
+    expect(result.events).toHaveLength(1);
+    expect(result.pagination).toEqual({ page: 1, limit: 10, total: 1, totalPages: 1 });
   });
 
   it('rejects inverted date or price ranges with BadRequestError', async () => {
@@ -390,6 +456,22 @@ describe('EventService.updateEvent', () => {
     await expect(
       eventService.updateEvent('evt-1', { eventCode: 'EVT-02' })
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('rejects updating an already-cancelled event with ConflictError', async () => {
+    const eventId = '507f1f77bcf86cd799439021';
+    const eventRepository = createMockEventRepository();
+    eventRepository.findEventById.mockResolvedValue({
+      _id: eventId,
+      eventCode: 'EVT-01',
+      status: EVENT_STATUS.CANCELLED,
+    });
+    const eventService = createEventService({ eventRepository });
+
+    await expect(
+      eventService.updateEvent(eventId, { name: 'Should Not Update' })
+    ).rejects.toThrow('Cannot update a cancelled event');
+    expect(eventRepository.updateEventById).not.toHaveBeenCalled();
   });
 });
 

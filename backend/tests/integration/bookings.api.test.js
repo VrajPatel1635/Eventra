@@ -1,7 +1,11 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
-import { BOOKING_STATUS, CANCELLATION_ACTORS } from '../../src/constants/bookingStatus.js';
+import {
+  BOOKING_STATUS,
+  CANCELLATION_ACTORS,
+  REFUND_STATUS,
+} from '../../src/constants/bookingStatus.js';
 import { EVENT_STATUS } from '../../src/constants/eventStatus.js';
 import { ROLES } from '../../src/constants/roles.js';
 import { Booking } from '../../src/models/booking.js';
@@ -67,6 +71,8 @@ describe('Bookings API integration — POST /api/events/:id/book', () => {
       cancelledBy: null,
       cancellationReason: null,
       cancelledAt: null,
+      refundStatus: REFUND_STATUS.NOT_APPLICABLE,
+      refundedAt: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });
@@ -286,6 +292,7 @@ describe('Bookings API integration — GET /api/bookings/me & POST /api/bookings
       .set('Authorization', `Bearer ${aliceToken}`);
 
     expect(aliceMe.status).toBe(200);
+    expect(aliceMe.body).not.toHaveProperty('pagination');
     expect(aliceMe.body.bookings).toHaveLength(2);
     expect(aliceMe.body.bookings.map((b) => b.id)).toEqual([
       secondBook.body.booking.id,
@@ -299,6 +306,8 @@ describe('Bookings API integration — GET /api/bookings/me & POST /api/bookings
       status: EVENT_STATUS.SCHEDULED,
     });
     expect(aliceMe.body.bookings[0].currency).toBe('INR');
+    expect(aliceMe.body.bookings[0].refundStatus).toBe(REFUND_STATUS.NOT_APPLICABLE);
+    expect(aliceMe.body.bookings[0].refundedAt).toBeNull();
 
     // Deleted event preserves booking record, INR totalPrice, cancellation info, and snapshot fallback
     expect(aliceMe.body.bookings[1].eventSnapshot).toMatchObject({
@@ -316,6 +325,58 @@ describe('Bookings API integration — GET /api/bookings/me & POST /api/bookings
     expect(aliceMe.body.bookings[1].status).toBe(BOOKING_STATUS.CANCELLED);
     expect(aliceMe.body.bookings[1].cancelledBy).toBe(CANCELLATION_ACTORS.USER);
     expect(aliceMe.body.bookings[1].cancelledAt).toEqual(expect.any(String));
+    expect(aliceMe.body.bookings[1].refundStatus).toBe(REFUND_STATUS.PENDING);
+    expect(aliceMe.body.bookings[1].refundedAt).toBeNull();
+  });
+
+  it('GET /api/bookings/me supports optional pagination (?page=&limit=, max 100) and rejects invalid params', async () => {
+    const { accessToken: userToken } = await seedAuthenticatedUser({ email: 'paged@eventra.local' });
+    const event = await seedTestEvent({
+      eventCode: 'EVT-PG-BOOK',
+      seatsAvailable: 30,
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+
+    const createdIds = [];
+    for (let i = 0; i < 3; i += 1) {
+      const bookRes = await request(app)
+        .post(`/api/events/${event._id}/book`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ tickets: 1 });
+      createdIds.push(bookRes.body.booking.id);
+    }
+
+    const page2Res = await request(app)
+      .get('/api/bookings/me?page=2&limit=2')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(page2Res.status).toBe(200);
+    expect(page2Res.body.bookings.map((b) => b.id)).toEqual([createdIds[0]]);
+    expect(page2Res.body.pagination).toEqual({
+      page: 2,
+      limit: 2,
+      total: 3,
+      totalPages: 2,
+    });
+
+    const limitOnlyRes = await request(app)
+      .get('/api/bookings/me?limit=2')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(limitOnlyRes.status).toBe(200);
+    expect(limitOnlyRes.body.bookings).toHaveLength(2);
+    expect(limitOnlyRes.body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 3,
+      totalPages: 2,
+    });
+
+    for (const badQuery of ['?page=0', '?page=-1', '?page=1.5', '?limit=0', '?limit=101', '?limit=abc']) {
+      const badRes = await request(app)
+        .get(`/api/bookings/me${badQuery}`)
+        .set('Authorization', `Bearer ${userToken}`);
+      expect(badRes.status).toBe(400);
+    }
   });
 
   it('POST /api/bookings/:id/cancel enforces owner (403), before-start (400), missing/invalid (404/400), and concurrent double-cancel (409)', async () => {
@@ -387,6 +448,28 @@ describe('Bookings API integration — GET /api/bookings/me & POST /api/bookings
     const updatedBooking = await Booking.findById(bookingId);
     expect(updatedBooking.status).toBe(BOOKING_STATUS.CANCELLED);
     expect(updatedBooking.cancelledBy).toBe(CANCELLATION_ACTORS.USER);
+    expect(updatedBooking.refundStatus).toBe(REFUND_STATUS.PENDING);
+    expect(updatedBooking.refundedAt).toBeNull();
+
+    // Cancelling a free booking (totalPrice === 0) keeps refundStatus as not_applicable
+    const freeEvent = await seedTestEvent({
+      eventCode: 'EVT-FREE-CANCEL',
+      ticketPrice: 0,
+      seatsAvailable: 10,
+      dateTime: new Date(Date.now() + 86_400_000),
+    });
+    const freeBookRes = await request(app)
+      .post(`/api/events/${freeEvent._id}/book`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ tickets: 2 });
+    expect(freeBookRes.body.booking.totalPrice).toBe(0);
+
+    const freeCancelRes = await request(app)
+      .post(`/api/bookings/${freeBookRes.body.booking.id}/cancel`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(freeCancelRes.status).toBe(200);
+    expect(freeCancelRes.body.booking.refundStatus).toBe(REFUND_STATUS.NOT_APPLICABLE);
+    expect(freeCancelRes.body.booking.refundedAt).toBeNull();
 
     // Sequential retry also returns 409 without double-restoring seats
     const retryRes = await request(app)
