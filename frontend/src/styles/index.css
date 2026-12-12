@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   Eventra Design System — Printed Ticket & Perforated Ledger
+   Light: Parchment / Paper / Linen / Onyx / Ember
+   Dark:  Void / Surface / Raised / Bone / Ember
+   ========================================================================== */
+
+:root {
+  --bg-canvas: #f7f5f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #edeae2;
+
+  --border-rule: #ddd8cb;
+  --border-field: #8f897b;
+
+  --text-ink: #121316;
+  --text-secondary: #57534a;
+  --text-muted: #6e6a5f;
+
+  --accent: #c23616;
+  --accent-hover: #a92f10;
+  --accent-active: #e04826;
+  --accent-ink: #ffffff;
+  --accent-soft: #f9ebe7;
+
+  --status-success: #0b7a5e;
+  --status-success-soft: #e6f4f0;
+  --status-warning: #8a4b08;
+  --status-warning-soft: #f9efe2;
+  --status-danger: #b3203a;
+  --status-danger-ink: #ffffff;
+  --status-danger-soft: #fae9ec;
+  --status-info: #2f4fd0;
+  --status-info-soft: #eaeefb;
+
+  --scrim: rgba(18, 19, 22, 0.64);
+  --ticket-shadow: 0 1px 2px rgba(18, 19, 22, 0.06), 0 8px 24px -12px rgba(18, 19, 22, 0.12);
+
+  --ease-ticket: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-stamp: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
+
+.dark {
+  --bg-canvas: #0c0d10;
+  --bg-surface: #15171b;
+  --bg-subtle: #1d2025;
+
+  --border-rule: #2a2d34;
+  --border-field: #6b6e77;
+
+  --text-ink: #f2efe8;
+  --text-secondary: #a8a398;
+  --text-muted: #8a857a;
+
+  --accent: #ff6b45;
+  --accent-hover: #ff7a57;
+  --accent-active: #ff8c6e;
+  --accent-ink: #0c0d10;
+  --accent-soft: #2b1a16;
+
+  --status-success: #3dd6a5;
+  --status-success-soft: #102821;
+  --status-warning: #f5b544;
+  --status-warning-soft: #292011;
+  --status-danger: #ff6b81;
+  --status-danger-ink: #0c0d10;
+  --status-danger-soft: #2d161b;
+  --status-info: #8fa8ff;
+  --status-info-soft: #171d2f;
+
+  --scrim: rgba(6, 7, 9, 0.78);
+  --ticket-shadow: 0 1px 2px rgba(0, 0, 0, 0.36), 0 14px 32px -14px rgba(0, 0, 0, 0.6);
+}
+
+@theme inline {
+  --font-display: "Syne", sans-serif;
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-subtle: var(--bg-subtle);
+
+  --color-rule: var(--border-rule);
+  --color-field: var(--border-field);
+
+  --color-ink: var(--text-ink);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-active: var(--accent-active);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-danger: var(--status-danger);
+  --color-danger-ink: var(--status-danger-ink);
+  --color-danger-soft: var(--status-danger-soft);
+  --color-info: var(--status-info);
+  --color-info-soft: var(--status-info-soft);
+
+  --ease-ticket: var(--ease-ticket);
+  --ease-stamp: var(--ease-stamp);
+  --ease-exit: var(--ease-exit);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--text-ink);
+    transition: background-color 220ms var(--ease-ticket), color 220ms var(--ease-ticket);
+  }
+
+  ::selection {
+    background-color: var(--accent);
+    color: var(--accent-ink);
+  }
+}
+
+/* Perforated box-office ticket divider with physical edge notches */
+.ticket-divider {
+  position: relative;
+  border-top: 1px dashed var(--border-rule);
+}
+
+.ticket-divider::before,
+.ticket-divider::after {
+  content: "";
+  position: absolute;
+  top: -8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-rule);
+  pointer-events: none;
+}
+
+.ticket-divider::before {
+  left: -8px;
+  clip-path: inset(0 0 0 50%);
+}
+
+.ticket-divider::after {
+  right: -8px;
+  clip-path: inset(0 50% 0 0);
+}
+
+.ticket-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-rule);
+  box-shadow: var(--ticket-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
