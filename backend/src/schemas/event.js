@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EVENT_CATEGORY_VALUES } from '../constants/eventCategories.js';
+import { emptyToUndefined, paginationQueryFields } from './pagination.js';
 
 export const eventCodeField = z
   .string({ message: 'Event code is required' })
@@ -99,9 +100,6 @@ const optionalBooleanQueryParam = z.preprocess((value) => {
   return value;
 }, z.boolean({ message: 'Must be true or false' }).optional());
 
-const emptyToUndefined = (value) =>
-  typeof value === 'string' && value.trim() === '' ? undefined : value;
-
 const optionalDateQueryParam = ({ endOfDay = false } = {}) =>
   z.preprocess(
     emptyToUndefined,
@@ -123,6 +121,7 @@ const optionalPriceQueryParam = z.preprocess(
 
 export const listEventsQuerySchema = z.object({
   includePast: optionalBooleanQueryParam,
+  ...paginationQueryFields,
 });
 
 export const searchEventsQuerySchema = z
@@ -134,6 +133,7 @@ export const searchEventsQuerySchema = z
     endDate: optionalDateQueryParam({ endOfDay: true }),
     minPrice: optionalPriceQueryParam,
     maxPrice: optionalPriceQueryParam,
+    ...paginationQueryFields,
   })
   .superRefine((data, ctx) => {
     if (data.startDate && data.endDate && data.startDate.getTime() > data.endDate.getTime()) {

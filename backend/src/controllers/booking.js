@@ -15,8 +15,12 @@ export const createBookingController = ({ bookingService = defaultBookingService
   };
 
   const getMyBookings = async (req, res) => {
-    const bookings = await bookingService.getMyBookings(req.user.id);
-    res.status(200).json({ bookings });
+    const query = req.validated?.query ?? req.query;
+    const result = await bookingService.getMyBookings(req.user.id, {
+      page: query?.page,
+      limit: query?.limit,
+    });
+    res.status(200).json(result);
   };
 
   const cancelBooking = async (req, res) => {
@@ -29,10 +33,24 @@ export const createBookingController = ({ bookingService = defaultBookingService
     res.status(200).json({ booking });
   };
 
+  const getEventBookings = async (req, res) => {
+    const { id: eventId } = req.validated?.params ?? req.params;
+    const result = await bookingService.getEventBookings(eventId);
+    res.status(200).json(result);
+  };
+
+  const processEventRefunds = async (req, res) => {
+    const { id: eventId } = req.validated?.params ?? req.params;
+    const result = await bookingService.processEventRefunds(eventId);
+    res.status(200).json(result);
+  };
+
   return {
     bookTickets,
     getMyBookings,
     cancelBooking,
+    getEventBookings,
+    processEventRefunds,
   };
 };
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export { objectIdParamSchema } from './event.js';
+export { paginationQuerySchema as myBookingsQuerySchema } from './pagination.js';
 
 export const bookTicketsSchema = z.object({
   tickets: z

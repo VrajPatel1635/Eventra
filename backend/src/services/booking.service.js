@@ -1,4 +1,8 @@
-import { BOOKING_STATUS, CANCELLATION_ACTORS } from '../constants/bookingStatus.js';
+import {
+  BOOKING_STATUS,
+  CANCELLATION_ACTORS,
+  REFUND_STATUS,
+} from '../constants/bookingStatus.js';
 import { EVENT_STATUS } from '../constants/eventStatus.js';
 import {
   BadRequestError,
@@ -8,6 +12,7 @@ import {
 } from '../errors/AppError.js';
 import * as defaultBookingRepository from '../repositories/booking.repository.js';
 import * as defaultEventRepository from '../repositories/event.repository.js';
+import { formatPaginatedResponse, resolvePagination } from '../utils/pagination.js';
 import { toEventDto } from './event.service.js';
 
 export const BOOKING_CURRENCY = 'INR';
@@ -23,7 +28,54 @@ const buildEventSnapshot = (event) => ({
   ticketPrice: event.ticketPrice,
 });
 
-export const toBookingDto = (booking, { includeEventDetails = false } = {}) => {
+const buildSafeUserSummary = (user) => ({
+  id: String(user._id ?? user.id),
+  name: user.name,
+  email: user.email,
+});
+
+const summarizeEventBookings = (bookings) => {
+  const summary = {
+    confirmedCount: 0,
+    cancelledCount: 0,
+    ticketsSold: 0,
+    confirmedRevenueInr: 0,
+    pendingRefundCount: 0,
+    pendingRefundAmountInr: 0,
+    processedRefundAmountInr: 0,
+  };
+
+  for (const booking of bookings) {
+    if (booking.status === BOOKING_STATUS.CONFIRMED) {
+      summary.confirmedCount += 1;
+      summary.ticketsSold += booking.tickets;
+      summary.confirmedRevenueInr = roundCurrency(summary.confirmedRevenueInr + booking.totalPrice);
+      continue;
+    }
+
+    if (booking.status === BOOKING_STATUS.CANCELLED) {
+      summary.cancelledCount += 1;
+
+      if (booking.refundStatus === REFUND_STATUS.PENDING) {
+        summary.pendingRefundCount += 1;
+        summary.pendingRefundAmountInr = roundCurrency(
+          summary.pendingRefundAmountInr + booking.totalPrice
+        );
+      } else if (booking.refundStatus === REFUND_STATUS.PROCESSED) {
+        summary.processedRefundAmountInr = roundCurrency(
+          summary.processedRefundAmountInr + booking.totalPrice
+        );
+      }
+    }
+  }
+
+  return summary;
+};
+
+export const toBookingDto = (
+  booking,
+  { includeEventDetails = false, includeUserDetails = false } = {}
+) => {
   if (!booking) return null;
 
   const isPopulatedEvent =
@@ -31,15 +83,29 @@ export const toBookingDto = (booking, { includeEventDetails = false } = {}) => {
     typeof booking.event === 'object' &&
     'eventCode' in booking.event;
 
+  const isPopulatedUser =
+    Boolean(booking.user) &&
+    typeof booking.user === 'object' &&
+    ('email' in booking.user || 'name' in booking.user);
+
   const rawEventId = isPopulatedEvent
     ? booking.event._id ?? booking.event.id
     : booking.populated?.('event') ?? booking.event;
+
+  const rawUserId = isPopulatedUser
+    ? booking.user._id ?? booking.user.id
+    : booking.populated?.('user') ?? booking.user;
 
   const snapshot = buildEventSnapshot(booking.eventSnapshot);
 
   return {
     id: String(booking._id ?? booking.id),
-    user: String(booking.user?._id ?? booking.user),
+    user: rawUserId ? String(rawUserId) : null,
+    ...(includeUserDetails
+      ? {
+          userDetails: isPopulatedUser ? buildSafeUserSummary(booking.user) : null,
+        }
+      : {}),
     event: rawEventId ? String(rawEventId) : null,
     eventSnapshot: snapshot,
     ...(includeEventDetails
@@ -55,6 +121,8 @@ export const toBookingDto = (booking, { includeEventDetails = false } = {}) => {
     cancelledBy: booking.cancelledBy ?? null,
     cancellationReason: booking.cancellationReason ?? null,
     cancelledAt: booking.cancelledAt ?? null,
+    refundStatus: booking.refundStatus ?? REFUND_STATUS.NOT_APPLICABLE,
+    refundedAt: booking.refundedAt ?? null,
     ...(booking.createdAt !== undefined ? { createdAt: booking.createdAt } : {}),
     ...(booking.updatedAt !== undefined ? { updatedAt: booking.updatedAt } : {}),
   };
@@ -65,6 +133,14 @@ export const createBookingService = ({
   eventRepository = defaultEventRepository,
   logger = console,
 } = {}) => {
+  const requireEventById = async (eventId) => {
+    const event = await eventRepository.findEventById(eventId);
+    if (!event) {
+      throw new NotFoundError('Event not found');
+    }
+    return event;
+  };
+
   const compensateSeatReservation = async (eventId, tickets) => {
     try {
       await eventRepository.incrementEventSeats(eventId, tickets);
@@ -123,6 +199,8 @@ export const createBookingService = ({
         currency: BOOKING_CURRENCY,
         bookedAt,
         status: BOOKING_STATUS.CONFIRMED,
+        refundStatus: REFUND_STATUS.NOT_APPLICABLE,
+        refundedAt: null,
       });
 
       return toBookingDto(created);
@@ -136,9 +214,15 @@ export const createBookingService = ({
    * Lists the authenticated user's bookings newest-first with live event details
    * or snapshot fallback when the referenced event has been deleted.
    */
-  const getMyBookings = async (userId) => {
-    const bookings = await bookingRepository.findBookingsByUser(userId);
-    return bookings.map((booking) => toBookingDto(booking, { includeEventDetails: true }));
+  const getMyBookings = async (userId, { page, limit } = {}) => {
+    const pagination = resolvePagination({ page, limit });
+    const result = await bookingRepository.findBookingsByUser(
+      userId,
+      ...(pagination ? [{ pagination }] : [])
+    );
+    return formatPaginatedResponse(result, 'bookings', (booking) =>
+      toBookingDto(booking, { includeEventDetails: true })
+    );
   };
 
   /**
@@ -167,10 +251,14 @@ export const createBookingService = ({
       throw new BadRequestError('Cannot cancel a booking after the event has started');
     }
 
+    const refundStatus =
+      Number(booking.totalPrice) > 0 ? REFUND_STATUS.PENDING : REFUND_STATUS.NOT_APPLICABLE;
+
     const cancelled = await bookingRepository.cancelConfirmedBooking(bookingId, userId, {
       cancelledAt: new Date(),
       cancelledBy: CANCELLATION_ACTORS.USER,
       cancellationReason: 'Cancelled by user',
+      refundStatus,
     });
 
     if (!cancelled) {
@@ -184,10 +272,46 @@ export const createBookingService = ({
     return toBookingDto(cancelled);
   };
 
+  /**
+   * Returns all bookings for a single event with safe user details and
+   * aggregated INR revenue/refund accounting metrics for admin inspection.
+   */
+  const getEventBookings = async (eventId) => {
+    const event = await requireEventById(eventId);
+    const bookings = await bookingRepository.findBookingsByEvent(eventId);
+
+    return {
+      event: toEventDto(event),
+      bookings: bookings.map((booking) => toBookingDto(booking, { includeUserDetails: true })),
+      summary: summarizeEventBookings(bookings),
+    };
+  };
+
+  /**
+   * Atomically transitions all pending cancelled bookings on an event to processed
+   * with a shared refund completion timestamp.
+   */
+  const processEventRefunds = async (eventId) => {
+    const event = await requireEventById(eventId);
+    const refundedAt = new Date();
+    const result = await bookingRepository.markPendingRefundsProcessedForEvent(eventId, {
+      refundedAt,
+    });
+    const processedCount = result?.modifiedCount ?? 0;
+
+    return {
+      eventId: String(event._id ?? eventId),
+      processedCount,
+      refundedAt: processedCount > 0 ? refundedAt : null,
+    };
+  };
+
   return {
     bookTickets,
     getMyBookings,
     cancelBooking,
+    getEventBookings,
+    processEventRefunds,
   };
 };
 

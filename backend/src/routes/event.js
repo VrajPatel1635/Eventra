@@ -47,6 +47,14 @@ router.get(
   eventController.getEventById
 );
 
+router.get(
+  '/:id/bookings',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema }),
+  bookingController.getEventBookings
+);
+
 router.put(
   '/:id',
   authenticate,
@@ -76,6 +84,14 @@ router.post(
   requireRole(ROLES.ADMIN),
   validate({ params: objectIdParamSchema }),
   eventController.cancelEvent
+);
+
+router.post(
+  '/:id/process-refunds',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema }),
+  bookingController.processEventRefunds
 );
 
 router.delete(

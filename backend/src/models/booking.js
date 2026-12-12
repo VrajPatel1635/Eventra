@@ -3,6 +3,8 @@ import {
   BOOKING_STATUS,
   BOOKING_STATUS_VALUES,
   CANCELLATION_ACTOR_VALUES,
+  REFUND_STATUS,
+  REFUND_STATUS_VALUES,
 } from '../constants/bookingStatus.js';
 import { EVENT_CATEGORY_VALUES } from '../constants/eventCategories.js';
 
@@ -109,12 +111,22 @@ const bookingSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    refundStatus: {
+      type: String,
+      required: true,
+      enum: REFUND_STATUS_VALUES,
+      default: REFUND_STATUS.NOT_APPLICABLE,
+    },
+    refundedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );
 
 bookingSchema.index({ user: 1, bookedAt: -1 });
-bookingSchema.index({ event: 1, status: 1 });
+bookingSchema.index({ event: 1, status: 1, refundStatus: 1 });
 
 export const Booking = mongoose.models.Booking ?? mongoose.model('Booking', bookingSchema);
 

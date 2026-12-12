@@ -4,6 +4,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../errors/AppErro
 import * as defaultBookingRepository from '../repositories/booking.repository.js';
 import * as defaultEventRepository from '../repositories/event.repository.js';
 import { normalizeEventCode } from '../repositories/event.repository.js';
+import { formatPaginatedResponse, resolvePagination } from '../utils/pagination.js';
 
 export const toEventDto = (event) => {
   if (!event) return null;
@@ -81,11 +82,15 @@ export const createEventService = ({
     }
   };
 
-  const listEvents = async ({ includePast = false, role } = {}) => {
+  const listEvents = async ({ includePast = false, role, page, limit } = {}) => {
     // Only admins may inspect past/cancelled events; non-admin callers always see upcoming scheduled events.
     const shouldIncludePast = Boolean(includePast) && role === ROLES.ADMIN;
-    const events = await eventRepository.findEvents({ includePast: shouldIncludePast });
-    return events.map(toEventDto);
+    const pagination = resolvePagination({ page, limit });
+    const result = await eventRepository.findEvents({
+      includePast: shouldIncludePast,
+      ...(pagination ? { pagination } : {}),
+    });
+    return formatPaginatedResponse(result, 'events', toEventDto);
   };
 
   const getEventById = async (eventId) => {
@@ -94,24 +99,38 @@ export const createEventService = ({
   };
 
   const searchEvents = async (filters = {}) => {
-    if (filters.startDate && filters.endDate && new Date(filters.startDate) > new Date(filters.endDate)) {
+    const { page, limit, ...searchFilters } = filters;
+
+    if (
+      searchFilters.startDate &&
+      searchFilters.endDate &&
+      new Date(searchFilters.startDate) > new Date(searchFilters.endDate)
+    ) {
       throw new BadRequestError('startDate cannot be after endDate');
     }
 
     if (
-      filters.minPrice !== undefined &&
-      filters.maxPrice !== undefined &&
-      filters.minPrice > filters.maxPrice
+      searchFilters.minPrice !== undefined &&
+      searchFilters.maxPrice !== undefined &&
+      searchFilters.minPrice > searchFilters.maxPrice
     ) {
       throw new BadRequestError('minPrice cannot be greater than maxPrice');
     }
 
-    const events = await eventRepository.searchEvents(filters);
-    return events.map(toEventDto);
+    const pagination = resolvePagination({ page, limit });
+    const result = await eventRepository.searchEvents(
+      searchFilters,
+      ...(pagination ? [{ pagination }] : [])
+    );
+    return formatPaginatedResponse(result, 'events', toEventDto);
   };
 
   const updateEvent = async (eventId, input) => {
-    await requireEventById(eventId);
+    const existing = await requireEventById(eventId);
+    if (existing.status === EVENT_STATUS.CANCELLED) {
+      throw new ConflictError('Cannot update a cancelled event');
+    }
+
     const updates = normalizeEventFields(input);
 
     if (Object.keys(updates).length === 0) {
@@ -125,6 +144,10 @@ export const createEventService = ({
     try {
       const updated = await eventRepository.updateEventById(eventId, updates);
       if (!updated) {
+        const latest = await requireEventById(eventId);
+        if (latest.status === EVENT_STATUS.CANCELLED) {
+          throw new ConflictError('Cannot update a cancelled event');
+        }
         throw new NotFoundError('Event not found');
       }
       return toEventDto(updated);

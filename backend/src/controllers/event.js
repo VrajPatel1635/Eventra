@@ -8,17 +8,19 @@ export const createEventController = ({ eventService = defaultEventService } = {
 
   const listEvents = async (req, res) => {
     const query = req.validated?.query ?? req.query;
-    const events = await eventService.listEvents({
+    const result = await eventService.listEvents({
       includePast: query.includePast,
       role: req.user?.role,
+      page: query.page,
+      limit: query.limit,
     });
-    res.status(200).json({ events });
+    res.status(200).json(result);
   };
 
   const searchEvents = async (req, res) => {
     const query = req.validated?.query ?? req.query;
-    const events = await eventService.searchEvents(query);
-    res.status(200).json({ events });
+    const result = await eventService.searchEvents(query);
+    res.status(200).json(result);
   };
 
   const getEventById = async (req, res) => {

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { BOOKING_STATUS } from '../constants/bookingStatus.js';
 import { EVENT_STATUS } from '../constants/eventStatus.js';
 import { Event } from '../models/event.js';
+import { executePaginatedQuery } from '../utils/pagination.js';
 import { escapeRegex } from '../utils/regex.js';
 
 export const normalizeEventCode = (eventCode) => String(eventCode).trim().toUpperCase();
@@ -9,11 +10,14 @@ export const normalizeEventCode = (eventCode) => String(eventCode).trim().toUppe
 export const findEventByCode = (eventCode) =>
   Event.findOne({ eventCode: normalizeEventCode(eventCode) });
 
-export const findEvents = ({ includePast = false, now = new Date() } = {}) => {
+export const findEvents = ({ includePast = false, now = new Date(), pagination = null } = {}) => {
   const filter = includePast
     ? {}
     : { dateTime: { $gt: now }, status: { $ne: EVENT_STATUS.CANCELLED } };
-  return Event.find(filter).sort({ dateTime: 1, _id: 1 });
+  return executePaginatedQuery(Event, filter, {
+    sort: { dateTime: 1, _id: 1 },
+    pagination,
+  });
 };
 
 const buildCaseInsensitiveContains = (value) => {
@@ -62,9 +66,12 @@ export const buildEventSearchFilter = (
   return query;
 };
 
-export const searchEvents = (filters = {}, options = {}) => {
-  const mongoFilter = buildEventSearchFilter(filters, options);
-  return Event.find(mongoFilter).sort({ dateTime: 1, _id: 1 });
+export const searchEvents = (filters = {}, { now = new Date(), pagination = null } = {}) => {
+  const mongoFilter = buildEventSearchFilter(filters, { now });
+  return executePaginatedQuery(Event, mongoFilter, {
+    sort: { dateTime: 1, _id: 1 },
+    pagination,
+  });
 };
 
 export const findEventById = (id) => Event.findById(id);
@@ -76,8 +83,8 @@ export const createEvent = (eventData) =>
   });
 
 export const updateEventById = (id, updateData) =>
-  Event.findByIdAndUpdate(
-    id,
+  Event.findOneAndUpdate(
+    { _id: id, status: { $ne: EVENT_STATUS.CANCELLED } },
     { $set: updateData },
     { returnDocument: 'after', runValidators: true }
   );
