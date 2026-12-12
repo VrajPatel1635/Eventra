@@ -1,5 +1,7 @@
+import { EVENT_STATUS } from '../constants/eventStatus.js';
 import { ROLES } from '../constants/roles.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../errors/AppError.js';
+import * as defaultBookingRepository from '../repositories/booking.repository.js';
 import * as defaultEventRepository from '../repositories/event.repository.js';
 import { normalizeEventCode } from '../repositories/event.repository.js';
 
@@ -15,6 +17,8 @@ export const toEventDto = (event) => {
     dateTime: event.dateTime,
     ticketPrice: event.ticketPrice,
     seatsAvailable: event.seatsAvailable,
+    status: event.status ?? EVENT_STATUS.SCHEDULED,
+    cancelledAt: event.cancelledAt ?? null,
     createdAt: event.createdAt,
     updatedAt: event.updatedAt,
   };
@@ -42,6 +46,7 @@ const normalizeEventFields = (input) => {
 export const createEventService = ({
   eventRepository = defaultEventRepository,
   hasConfirmedBookings = eventRepository.hasConfirmedBookings,
+  cancelConfirmedBookingsForEvent = defaultBookingRepository.cancelConfirmedBookingsForEvent,
 } = {}) => {
   const requireEventById = async (eventId) => {
     const event = await eventRepository.findEventById(eventId);
@@ -77,7 +82,7 @@ export const createEventService = ({
   };
 
   const listEvents = async ({ includePast = false, role } = {}) => {
-    // Only admins may inspect past events; non-admin callers always see upcoming events.
+    // Only admins may inspect past/cancelled events; non-admin callers always see upcoming scheduled events.
     const shouldIncludePast = Boolean(includePast) && role === ROLES.ADMIN;
     const events = await eventRepository.findEvents({ includePast: shouldIncludePast });
     return events.map(toEventDto);
@@ -136,11 +141,41 @@ export const createEventService = ({
       throw new BadRequestError('Seats must be a positive whole number');
     }
 
-    const updated = await eventRepository.incrementEventSeats(eventId, seats);
+    const updated = await eventRepository.incrementEventSeats(eventId, seats, {
+      requireScheduled: true,
+    });
     if (!updated) {
+      const existing = await requireEventById(eventId);
+      if (existing.status === EVENT_STATUS.CANCELLED) {
+        throw new ConflictError('Cannot add seats to a cancelled event');
+      }
       throw new NotFoundError('Event not found');
     }
     return toEventDto(updated);
+  };
+
+  /**
+   * Marks a scheduled event cancelled and cascades cancellation to all active
+   * confirmed bookings while preserving existing records for refund auditing.
+   */
+  const cancelEvent = async (eventId) => {
+    const cancelledAt = new Date();
+    const cancelledEvent = await eventRepository.cancelScheduledEvent(eventId, { cancelledAt });
+
+    if (!cancelledEvent) {
+      const existing = await requireEventById(eventId);
+      if (existing.status === EVENT_STATUS.CANCELLED) {
+        throw new ConflictError('Event is already cancelled');
+      }
+      throw new ConflictError('Unable to cancel event');
+    }
+
+    const cascadeResult = await cancelConfirmedBookingsForEvent(eventId, { cancelledAt });
+
+    return {
+      event: toEventDto(cancelledEvent),
+      cancelledBookingsCount: cascadeResult?.modifiedCount ?? 0,
+    };
   };
 
   const deleteEvent = async (eventId) => {
@@ -165,6 +200,7 @@ export const createEventService = ({
     searchEvents,
     updateEvent,
     addSeats,
+    cancelEvent,
     deleteEvent,
   };
 };

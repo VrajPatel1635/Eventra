@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { EVENT_CATEGORY_VALUES } from '../constants/eventCategories.js';
+import { EVENT_STATUS, EVENT_STATUS_VALUES } from '../constants/eventStatus.js';
 
 const eventSchema = new mongoose.Schema(
   {
@@ -51,6 +52,16 @@ const eventSchema = new mongoose.Schema(
         validator: Number.isInteger,
         message: 'seatsAvailable must be a whole number',
       },
+    },
+    status: {
+      type: String,
+      required: true,
+      enum: EVENT_STATUS_VALUES,
+      default: EVENT_STATUS.SCHEDULED,
+    },
+    cancelledAt: {
+      type: Date,
+      default: null,
     },
   },
   { timestamps: true }

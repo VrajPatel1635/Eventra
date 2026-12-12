@@ -40,6 +40,12 @@ export const createEventController = ({ eventService = defaultEventService } = {
     res.status(200).json({ event });
   };
 
+  const cancelEvent = async (req, res) => {
+    const { id } = req.validated?.params ?? req.params;
+    const result = await eventService.cancelEvent(id);
+    res.status(200).json(result);
+  };
+
   const deleteEvent = async (req, res) => {
     const { id } = req.validated?.params ?? req.params;
     const event = await eventService.deleteEvent(id);
@@ -53,6 +59,7 @@ export const createEventController = ({ eventService = defaultEventService } = {
     getEventById,
     updateEvent,
     addSeats,
+    cancelEvent,
     deleteEvent,
   };
 };

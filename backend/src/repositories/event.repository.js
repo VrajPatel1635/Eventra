@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { BOOKING_STATUS } from '../constants/bookingStatus.js';
+import { EVENT_STATUS } from '../constants/eventStatus.js';
 import { Event } from '../models/event.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -9,7 +10,9 @@ export const findEventByCode = (eventCode) =>
   Event.findOne({ eventCode: normalizeEventCode(eventCode) });
 
 export const findEvents = ({ includePast = false, now = new Date() } = {}) => {
-  const filter = includePast ? {} : { dateTime: { $gt: now } };
+  const filter = includePast
+    ? {}
+    : { dateTime: { $gt: now }, status: { $ne: EVENT_STATUS.CANCELLED } };
   return Event.find(filter).sort({ dateTime: 1, _id: 1 });
 };
 
@@ -54,6 +57,8 @@ export const buildEventSearchFilter = (
   const priceRange = buildRangeFilter({ gte: minPrice, lte: maxPrice });
   if (priceRange) query.ticketPrice = priceRange;
 
+  query.status = { $ne: EVENT_STATUS.CANCELLED };
+
   return query;
 };
 
@@ -77,10 +82,43 @@ export const updateEventById = (id, updateData) =>
     { returnDocument: 'after', runValidators: true }
   );
 
-export const incrementEventSeats = (id, seats) =>
-  Event.findByIdAndUpdate(
-    id,
+export const incrementEventSeats = (id, seats, { requireScheduled = false } = {}) => {
+  const filter = requireScheduled
+    ? { _id: id, status: { $ne: EVENT_STATUS.CANCELLED } }
+    : { _id: id };
+
+  return Event.findOneAndUpdate(
+    filter,
     { $inc: { seatsAvailable: seats } },
+    { returnDocument: 'after', runValidators: true }
+  );
+};
+
+// Atomic conditional decrement guarantees concurrent buyers cannot oversell or book past/cancelled events.
+export const reserveEventSeats = (id, tickets, { now = new Date() } = {}) =>
+  Event.findOneAndUpdate(
+    {
+      _id: id,
+      status: { $ne: EVENT_STATUS.CANCELLED },
+      seatsAvailable: { $gte: tickets },
+      dateTime: { $gt: now },
+    },
+    { $inc: { seatsAvailable: -tickets } },
+    { returnDocument: 'after', runValidators: true }
+  );
+
+export const cancelScheduledEvent = (id, { cancelledAt = new Date() } = {}) =>
+  Event.findOneAndUpdate(
+    {
+      _id: id,
+      status: { $ne: EVENT_STATUS.CANCELLED },
+    },
+    {
+      $set: {
+        status: EVENT_STATUS.CANCELLED,
+        cancelledAt,
+      },
+    },
     { returnDocument: 'after', runValidators: true }
   );
 

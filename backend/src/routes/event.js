@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { ROLES } from '../constants/roles.js';
+import { bookingController } from '../controllers/booking.js';
 import { eventController } from '../controllers/event.js';
 import { authenticate } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/role.middleware.js';
 import { validate } from '../middlewares/validate.middleware.js';
+import { bookTicketsSchema } from '../schemas/booking.js';
 import {
   addSeatsSchema,
   createEventSchema,
@@ -59,6 +61,21 @@ router.post(
   requireRole(ROLES.ADMIN),
   validate({ params: objectIdParamSchema, body: addSeatsSchema }),
   eventController.addSeats
+);
+
+router.post(
+  '/:id/book',
+  authenticate,
+  validate({ params: objectIdParamSchema, body: bookTicketsSchema }),
+  bookingController.bookTickets
+);
+
+router.post(
+  '/:id/cancel',
+  authenticate,
+  requireRole(ROLES.ADMIN),
+  validate({ params: objectIdParamSchema }),
+  eventController.cancelEvent
 );
 
 router.delete(
