@@ -8,11 +8,17 @@ import { Button } from '../ui/Button.jsx';
 import { BrandLogo } from './BrandLogo.jsx';
 import { ThemeToggle } from './ThemeToggle.jsx';
 
-const buildNavItems = (isAdmin) => [
-  { to: '/events', label: 'Events', icon: CalendarDays },
-  { to: '/bookings', label: 'My Bookings', icon: Ticket },
-  ...(isAdmin ? [{ to: '/admin', label: 'Admin Console', icon: Shield }] : []),
-];
+const buildNavItems = (isAdmin) =>
+  isAdmin
+    ? [
+        { to: '/admin', label: 'Admin Console', icon: Shield },
+        { to: '/events', label: 'Public Schedule', icon: CalendarDays },
+        { to: '/bookings', label: 'My Bookings', icon: Ticket },
+      ]
+    : [
+        { to: '/events', label: 'Events', icon: CalendarDays },
+        { to: '/bookings', label: 'My Bookings', icon: Ticket },
+      ];
 
 const getNavLinkClassName = ({ isActive }) =>
   [
@@ -47,8 +53,8 @@ export function Navbar() {
         <div className="flex h-16 items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <Link
-              to="/events"
-              aria-label="Eventra dashboard home"
+              to={isAdmin ? '/admin' : '/events'}
+              aria-label="Eventra home"
               className="inline-flex items-center rounded-md cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <BrandLogo />

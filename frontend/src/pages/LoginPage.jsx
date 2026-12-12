@@ -15,7 +15,12 @@ import { Button } from '../components/ui/Button.jsx';
 import { Input } from '../components/ui/Input.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { formatINR } from '../utils/formatters.js';
-import { extractApiFieldErrors, resolveAuthRedirectTarget, validateLoginForm } from '../utils/validators.js';
+import {
+  extractApiFieldErrors,
+  getDefaultRouteForRole,
+  resolveAuthRedirectTarget,
+  validateLoginForm,
+} from '../utils/validators.js';
 
 const TICKET_EASE = [0.22, 1, 0.36, 1];
 const STAMP_EASE = [0.16, 1, 0.3, 1];
@@ -29,8 +34,6 @@ export default function LoginPage() {
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const redirectTarget = resolveAuthRedirectTarget(location.state?.from);
 
   const handleFieldChange = (field) => (event) => {
     const value = event.target.value;
@@ -58,6 +61,8 @@ export default function LoginPage() {
 
     try {
       const signedInUser = await login(values);
+      const fallbackRoute = getDefaultRouteForRole(signedInUser.role);
+      const redirectTarget = resolveAuthRedirectTarget(location.state?.from, fallbackRoute);
       toast.success(`Welcome back, ${signedInUser.name}`);
       navigate(redirectTarget, { replace: true });
     } catch (err) {

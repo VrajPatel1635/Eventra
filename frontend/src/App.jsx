@@ -3,17 +3,18 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthTopBar } from './components/auth/AuthChrome.jsx';
-import { PageShell } from './components/layout/PageShell.jsx';
 import { GuestOnlyRoute, ProtectedRoute } from './components/layout/ProtectedRoute.jsx';
 import { Badge } from './components/ui/Badge.jsx';
 import { SkeletonCard } from './components/ui/SkeletonCard.jsx';
-import { AuthProvider } from './context/AuthContext.jsx';
+import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.jsx';
+import { getDefaultRouteForRole } from './utils/validators.js';
 
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
 const EventsDashboardPage = lazy(() => import('./pages/EventsDashboardPage.jsx'));
 const MyBookingsPage = lazy(() => import('./pages/MyBookingsPage.jsx'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage.jsx'));
 
 function RouteLoadingFallback() {
   return (
@@ -33,37 +34,15 @@ function RouteLoadingFallback() {
   );
 }
 
-function AuthenticatedPlaceholder({ code, title, description }) {
-  return (
-    <PageShell>
-      <section className="ticket-surface max-w-2xl rounded-md overflow-hidden">
-        <div className="p-6 sm:p-8">
-          <Badge tone="accent">{code}</Badge>
-          <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-ink">
-            {title}
-          </h1>
-          <p className="mt-2.5 text-sm sm:text-base text-secondary leading-relaxed">
-            {description}
-          </p>
-        </div>
-
-        <div className="ticket-divider bg-subtle/50 px-6 sm:px-8 py-4 flex items-center justify-between gap-3">
-          <span className="font-mono text-xs uppercase tracking-wider text-muted">
-            NAVBAR & TOKENS ACTIVE
-          </span>
-          <Link
-            to="/events"
-            className="font-mono text-xs font-semibold uppercase tracking-wider text-accent hover:underline cursor-pointer"
-          >
-            Back to Events →
-          </Link>
-        </div>
-      </section>
-    </PageShell>
-  );
+function HomeRedirect() {
+  const { user } = useAuth();
+  return <Navigate to={getDefaultRouteForRole(user?.role)} replace />;
 }
 
 function NotFoundPage() {
+  const { isAuthenticated, user } = useAuth();
+  const homeTarget = isAuthenticated ? getDefaultRouteForRole(user?.role) : '/login';
+
   return (
     <div className="min-h-screen bg-canvas text-ink px-4 py-8 sm:px-8">
       <div className="mx-auto max-w-4xl space-y-10">
@@ -85,10 +64,10 @@ function NotFoundPage() {
               EVENTRA // ROUTING
             </span>
             <Link
-              to="/events"
+              to={homeTarget}
               className="font-mono text-xs font-semibold uppercase tracking-wider text-accent hover:underline cursor-pointer"
             >
-              Return to Schedule →
+              {isAuthenticated ? 'Return to Dashboard →' : 'Go to Sign In →'}
             </Link>
           </div>
         </main>
@@ -116,29 +95,19 @@ function AppRoutes() {
 
       <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/events" replace />} />
-
           <Route element={<GuestOnlyRoute />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
           </Route>
 
           <Route element={<ProtectedRoute />}>
+            <Route path="/" element={<HomeRedirect />} />
             <Route path="/events" element={<EventsDashboardPage />} />
             <Route path="/bookings" element={<MyBookingsPage />} />
           </Route>
 
           <Route element={<ProtectedRoute requireAdmin />}>
-            <Route
-              path="/admin"
-              element={
-                <AuthenticatedPlaceholder
-                  code="FEATURE 5.5 // QUEUED"
-                  title="Admin Box Office Console"
-                  description="Event creation, seat additions, attendee rosters, and INR refund processing arrive in Feature 5.5."
-                />
-              }
-            />
+            <Route path="/admin" element={<AdminDashboardPage />} />
           </Route>
 
           <Route path="*" element={<NotFoundPage />} />

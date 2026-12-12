@@ -1,4 +1,7 @@
+import { EVENT_CATEGORY_OPTIONS, ROLES } from './constants.js';
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_CATEGORIES = new Set(EVENT_CATEGORY_OPTIONS.map((option) => option.value));
 
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
@@ -95,6 +98,9 @@ export const extractApiFieldErrors = (error) => {
 
 const AUTH_ROUTES = ['/login', '/register'];
 
+export const getDefaultRouteForRole = (role) =>
+  role === ROLES.ADMIN ? '/admin' : '/events';
+
 export const resolveAuthRedirectTarget = (fromLocation, fallback = '/events') => {
   if (!fromLocation?.pathname || AUTH_ROUTES.includes(fromLocation.pathname)) {
     return fallback;
@@ -145,4 +151,82 @@ export const validateTicketSelection = (rawValue, seatsAvailable) => {
   }
 
   return '';
+};
+
+export const validateEventForm = (form = {}) => {
+  const normalizedCode = String(form.eventCode ?? '').trim().toUpperCase();
+  const normalizedName = String(form.name ?? '').trim();
+  const normalizedVenue = String(form.venue ?? '').trim();
+  const normalizedCategory = String(form.category ?? '').trim().toLowerCase();
+  const rawDateTime = String(form.dateTime ?? '').trim();
+  const rawPrice = String(form.ticketPrice ?? '').trim();
+  const rawSeats = String(form.seatsAvailable ?? '').trim();
+
+  const parsedDate = rawDateTime ? new Date(rawDateTime) : null;
+  const parsedPrice = rawPrice === '' ? NaN : Number(rawPrice);
+  const parsedSeats = rawSeats === '' ? NaN : Number(rawSeats);
+
+  const errors = compactErrors({
+    eventCode: !normalizedCode
+      ? 'Event code is required'
+      : normalizedCode.length > 32
+        ? 'Event code must be at most 32 characters'
+        : '',
+    name: !normalizedName
+      ? 'Event name is required'
+      : normalizedName.length > 160
+        ? 'Event name must be at most 160 characters'
+        : '',
+    venue: !normalizedVenue
+      ? 'Venue is required'
+      : normalizedVenue.length > 200
+        ? 'Venue must be at most 200 characters'
+        : '',
+    category: !VALID_CATEGORIES.has(normalizedCategory)
+      ? 'Please select a valid category'
+      : '',
+    dateTime:
+      !rawDateTime || !parsedDate || Number.isNaN(parsedDate.getTime())
+        ? 'Valid date and time is required'
+        : '',
+    ticketPrice:
+      rawPrice === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0
+        ? 'Ticket price must be ₹0 or greater'
+        : '',
+    seatsAvailable:
+      rawSeats === '' || !Number.isInteger(parsedSeats) || parsedSeats < 0
+        ? 'Available seats must be a whole number (0 or greater)'
+        : '',
+  });
+
+  return {
+    errors,
+    isValid: Object.keys(errors).length === 0,
+    values: {
+      eventCode: normalizedCode,
+      name: normalizedName,
+      venue: normalizedVenue,
+      category: normalizedCategory,
+      dateTime:
+        parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : '',
+      ticketPrice: Number.isFinite(parsedPrice)
+        ? Math.round((parsedPrice + Number.EPSILON) * 100) / 100
+        : 0,
+      seatsAvailable: Number.isInteger(parsedSeats) ? parsedSeats : 0,
+    },
+  };
+};
+
+export const validateAddSeatsInput = (rawValue) => {
+  const trimmed = String(rawValue ?? '').trim();
+  if (!trimmed) {
+    return { error: 'Enter seats to add', isValid: false, seats: 0 };
+  }
+
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return { error: 'Seats to add must be a whole number of at least 1', isValid: false, seats: 0 };
+  }
+
+  return { error: '', isValid: true, seats: parsed };
 };

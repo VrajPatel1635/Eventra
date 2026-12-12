@@ -1,7 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { ROLES } from '../../utils/constants.js';
-import { resolveAuthRedirectTarget } from '../../utils/validators.js';
+import { getDefaultRouteForRole, resolveAuthRedirectTarget } from '../../utils/validators.js';
 
 function SessionBootstrapScreen() {
   return (
@@ -51,7 +51,7 @@ export function ProtectedRoute({ requireAdmin = false, children }) {
 }
 
 export function GuestOnlyRoute({ children }) {
-  const { isAuthenticated, isInitializing } = useAuth();
+  const { isAuthenticated, isInitializing, user } = useAuth();
   const location = useLocation();
 
   if (isInitializing) {
@@ -59,7 +59,10 @@ export function GuestOnlyRoute({ children }) {
   }
 
   if (isAuthenticated) {
-    return <Navigate to={resolveAuthRedirectTarget(location.state?.from)} replace />;
+    const fallbackRoute = getDefaultRouteForRole(user?.role);
+    return (
+      <Navigate to={resolveAuthRedirectTarget(location.state?.from, fallbackRoute)} replace />
+    );
   }
 
   return children ?? <Outlet />;

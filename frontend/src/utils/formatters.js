@@ -55,6 +55,11 @@ export const formatCompactTimestamp = (value, fallback = '—') => {
   return date ? format(date, 'dd MMM yyyy, HH:mm') : fallback;
 };
 
+export const toDateTimeLocalValue = (value) => {
+  const date = parseDateSafe(value);
+  return date ? format(date, "yyyy-MM-dd'T'HH:mm") : '';
+};
+
 export const isEventCancelled = (event) => event?.status === EVENT_STATUS.CANCELLED;
 
 export const isEventStarted = (eventOrDate, now = new Date()) => {
