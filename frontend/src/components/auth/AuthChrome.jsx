@@ -13,8 +13,8 @@ export function AuthTopBar({ routeStamp = 'ADMIT // ACCESS' }) {
     <header className="flex flex-wrap items-center justify-between gap-4 border-b border-rule pb-5">
       <div className="flex flex-wrap items-center gap-3.5">
         <Link
-          to="/login"
-          aria-label="Eventra home"
+          to="/"
+          aria-label="Eventra landing page"
           className="inline-flex items-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent rounded-md"
         >
           <BrandLogo />

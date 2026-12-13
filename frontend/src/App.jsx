@@ -1,6 +1,6 @@
 import { MotionConfig } from 'framer-motion';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthTopBar } from './components/auth/AuthChrome.jsx';
 import { GuestOnlyRoute, ProtectedRoute } from './components/layout/ProtectedRoute.jsx';
@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.jsx';
 import { getDefaultRouteForRole } from './utils/validators.js';
 
+const LandingPage = lazy(() => import('./pages/LandingPage.jsx'));
 const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
 const EventsDashboardPage = lazy(() => import('./pages/EventsDashboardPage.jsx'));
@@ -36,14 +37,9 @@ function RouteLoadingFallback() {
   );
 }
 
-function HomeRedirect() {
-  const { user } = useAuth();
-  return <Navigate to={getDefaultRouteForRole(user?.role)} replace />;
-}
-
 function NotFoundPage() {
   const { isAuthenticated, user } = useAuth();
-  const homeTarget = isAuthenticated ? getDefaultRouteForRole(user?.role) : '/login';
+  const homeTarget = isAuthenticated ? getDefaultRouteForRole(user?.role) : '/';
 
   return (
     <div className="min-h-screen bg-canvas text-ink px-4 py-8 sm:px-8">
@@ -69,7 +65,7 @@ function NotFoundPage() {
               to={homeTarget}
               className="font-mono text-xs font-semibold uppercase tracking-wider text-accent hover:underline cursor-pointer"
             >
-              {isAuthenticated ? 'Return to Dashboard →' : 'Go to Sign In →'}
+              {isAuthenticated ? 'Return to Dashboard →' : 'Return to Landing →'}
             </Link>
           </div>
         </main>
@@ -101,13 +97,14 @@ function AppRoutes() {
 
       <Suspense fallback={<RouteLoadingFallback />}>
         <Routes>
+          <Route path="/" element={<LandingPage />} />
+
           <Route element={<GuestOnlyRoute />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
           </Route>
 
           <Route element={<ProtectedRoute />}>
-            <Route path="/" element={<HomeRedirect />} />
             <Route path="/events" element={<EventsDashboardPage />} />
             <Route path="/bookings" element={<MyBookingsPage />} />
           </Route>
