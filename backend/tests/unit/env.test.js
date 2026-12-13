@@ -103,5 +103,36 @@ describe('Environment configuration validation', () => {
     expect(parsed.ADMIN_EMAIL).toBeUndefined();
     expect(parsed.ADMIN_PASSWORD).toBeUndefined();
   });
+
+  it('accepts MONGO_DATABASE_URL in production and selects it via getDatabaseUri', () => {
+    const prodEnv = createValidEnv({
+      NODE_ENV: 'production',
+      MONGO_DATABASE_URL:
+        'mongodb+srv://user:pass@cluster.example.net/eventra_prod?retryWrites=true&w=majority',
+    });
+    delete prodEnv.MONGO_DATABASE_URL_DEV;
+
+    const parsed = parseEnv(prodEnv);
+    expect(getDatabaseUri(parsed)).toBe(prodEnv.MONGO_DATABASE_URL);
+  });
+
+  it('falls back to MONGO_DATABASE_URL_DEV in production when MONGO_DATABASE_URL is omitted', () => {
+    const prodEnv = parseEnv(createValidEnv({ NODE_ENV: 'production' }));
+    expect(getDatabaseUri(prodEnv)).toBe(prodEnv.MONGO_DATABASE_URL_DEV);
+  });
+
+  it('requires a valid MongoDB URI in production and ignores MONGO_DATABASE_URL in test', () => {
+    const emptyProd = createValidEnv({ NODE_ENV: 'production' });
+    delete emptyProd.MONGO_DATABASE_URL_DEV;
+    expect(() => parseEnv(emptyProd)).toThrow(/MONGO_DATABASE_URL/);
+
+    const testWithProdOnly = createValidEnv({
+      NODE_ENV: 'test',
+      MONGO_DATABASE_URL:
+        'mongodb+srv://user:pass@cluster.example.net/eventra_prod?retryWrites=true&w=majority',
+    });
+    delete testWithProdOnly.MONGO_DATABASE_URL_TEST;
+    expect(() => parseEnv(testWithProdOnly)).toThrow(/MONGO_DATABASE_URL_TEST/);
+  });
 });
 
