@@ -10,10 +10,10 @@ import authRoutes from './routes/auth.js';
 import bookingRoutes from './routes/booking.js';
 import eventRoutes from './routes/event.js';
 
-const parseAllowedOrigins = (clientUrl) =>
+export const parseAllowedOrigins = (clientUrl) =>
   String(clientUrl)
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
 export const createApp = ({ clientUrl } = {}) => {

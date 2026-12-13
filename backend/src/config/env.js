@@ -32,11 +32,25 @@ const emptyToUndefined = (value) =>
 
 const optionalString = (schema) => z.preprocess(emptyToUndefined, schema.optional());
 
+const resolveDatabaseSelection = (data) => {
+  if (data.NODE_ENV === 'test') {
+    return { key: 'MONGO_DATABASE_URL_TEST', uri: data.MONGO_DATABASE_URL_TEST };
+  }
+  if (data.NODE_ENV === 'production') {
+    return {
+      key: 'MONGO_DATABASE_URL',
+      uri: data.MONGO_DATABASE_URL ?? data.MONGO_DATABASE_URL_DEV,
+    };
+  }
+  return { key: 'MONGO_DATABASE_URL_DEV', uri: data.MONGO_DATABASE_URL_DEV };
+};
+
 export const envSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     CLIENT_URL: z.string().trim().min(1).default('http://localhost:5173'),
+    MONGO_DATABASE_URL: optionalString(z.string().trim()),
     MONGO_DATABASE_URL_DEV: optionalString(z.string().trim()),
     MONGO_DATABASE_URL_TEST: optionalString(z.string().trim()),
     JWT_ACCESS_SECRET: z
@@ -67,9 +81,8 @@ export const envSchema = z
       });
     }
 
-    const activeDbKey =
-      data.NODE_ENV === 'test' ? 'MONGO_DATABASE_URL_TEST' : 'MONGO_DATABASE_URL_DEV';
-    if (!data[activeDbKey] || !isMongoUri(data[activeDbKey])) {
+    const { key: activeDbKey, uri: activeDbUri } = resolveDatabaseSelection(data);
+    if (!activeDbUri || !isMongoUri(activeDbUri)) {
       ctx.addIssue({
         code: 'custom',
         path: [activeDbKey],
@@ -125,6 +138,5 @@ export const loadEnv = ({ reload = false } = {}) => {
 
 export const getEnv = () => loadEnv();
 
-export const getDatabaseUri = (env = getEnv()) =>
-  env.NODE_ENV === 'test' ? env.MONGO_DATABASE_URL_TEST : env.MONGO_DATABASE_URL_DEV;
+export const getDatabaseUri = (env = getEnv()) => resolveDatabaseSelection(env).uri;
 
