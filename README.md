@@ -12,6 +12,7 @@ Eventra is a full-stack event ticketing and box-office management platform built
 - [Screenshots](#screenshots)
 - [My Contributions & Engineering Impact](#my-contributions--engineering-impact)
 - [My AI Usage](#my-ai-usage)
+- [License & Disclaimer](#license--disclaimer)
 
 ---
 
@@ -269,3 +270,12 @@ Beyond orchestrating development and reviewing every diff before committing, I a
 
 ### Workflow Reflection
 Working strictly in `Red -> Green -> Refactor` cycles with dependency-injected services meant AI output stayed grounded against real MongoDB Atlas constraints instead of optimistic mocks. AI substantially accelerated schema scaffolding, repetitive test permutations, and Tailwind component composition, while human review remained essential for catching subtle UX issues (such as the Admin Dashboard hiding cancelled metrics behind `includePast`, modal horizontal scrollbars caused by edge-notch pseudo-elements, and typography weight balance) and enforcing strict environment/secret boundaries before every commit.
+
+---
+
+## License & Disclaimer
+
+This project (**Eventra**) was built specifically for the **Incubyte Technical Recruitment Process (TDD Kata: Event Ticket Booking System)** using **Node.js, Express 5, MongoDB Atlas, Mongoose, Zod, Vitest, React 19, Vite, Tailwind CSS v4, and Framer Motion**.
+
+- **License:** Distributed under the **ISC** license (as configured in `backend/package.json`) for assessment review and educational demonstration.
+- **Disclaimer:** All sample events, demo admin credentials, and INR refund states (`not_applicable`, `pending`, `processed`) are simulated for technical evaluation only; no live payment gateway is connected. All brand/framework names belong to their respective owners.
