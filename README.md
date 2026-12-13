@@ -46,6 +46,38 @@ Eventra is a full-stack event ticketing and box-office management platform built
 
 ## Architecture & Key Engineering Decisions
 
+### System & Website Architecture
+
+```mermaid
+flowchart TB
+    Browser["Browser Client - React 19 + Tailwind v4 + Framer Motion"]
+
+    subgraph Vercel["Vercel Hosting and Edge Proxy"]
+        SPA["Role-Isolated SPA Routes<br/>Public: / | Guest: /login, /register<br/>Attendee: /events, /bookings | Admin: /admin"]
+        Client["Client State and API Layer<br/>AuthContext with In-Memory JWT + ThemeContext<br/>Axios client.js Single-Flight 401 Refresh Queue"]
+        Edge["vercel.json Rewrites and Headers<br/>/api/* Proxy for First-Party Cookies + /(.*) SPA Fallback"]
+        SPA --> Client --> Edge
+    end
+
+    subgraph Render["Render API Service - Node.js + Express 5"]
+        Security["HTTP Pipeline<br/>trust proxy -> Helmet -> CORS -> JSON 100kb -> cookie-parser"]
+        Guards["Middleware Guards<br/>rateLimit -> authenticate JWT -> requireRole -> Zod validate"]
+        Layers["Layered Architecture<br/>routes -> controllers -> services -> repositories"]
+        Models["Mongoose Models<br/>User • RefreshToken • Event • Booking"]
+        Security --> Guards --> Layers --> Models
+    end
+
+    subgraph Atlas["MongoDB Atlas"]
+        AppDB[("eventra_dev / prod<br/>Live Collections")]
+        TestDB[("eventra_test<br/>Vitest Integration Suite")]
+    end
+
+    Browser --> SPA
+    Edge -->|"HTTPS /api/*"| Security
+    Models -->|"Atomic $inc Seat Locks and Indexes"| AppDB
+    Models -.->|"NODE_ENV=test Isolation Guard"| TestDB
+```
+
 ### 1. Layer-Based Backend & SOLID Dependency Injection
 - Structured strictly around `Routes -> Controllers -> Services -> Repositories -> Models` (`backend/src/`):
   - `schemas/` validate HTTP payloads/params/queries with Zod via `validate.middleware.js`.
