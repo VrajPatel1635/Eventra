@@ -104,7 +104,7 @@ function AppRoutes() {
             <Route path="/register" element={<RegisterPage />} />
           </Route>
 
-          <Route element={<ProtectedRoute />}>
+          <Route element={<ProtectedRoute userOnly />}>
             <Route path="/events" element={<EventsDashboardPage />} />
             <Route path="/bookings" element={<MyBookingsPage />} />
           </Route>

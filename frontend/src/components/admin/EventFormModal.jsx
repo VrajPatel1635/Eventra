@@ -110,7 +110,7 @@ function EventFormContent({ event, onClose, onSuccess }) {
           required
         />
 
-        <div className="flex flex-col gap-1.5">
+        <div className="min-w-0 flex flex-col gap-1.5">
           <label
             htmlFor="admin-event-category"
             className="font-mono text-[11px] font-semibold uppercase tracking-wider text-secondary"
@@ -164,7 +164,7 @@ function EventFormContent({ event, onClose, onSuccess }) {
       />
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="sm:col-span-3 md:col-span-1">
+        <div className="min-w-0 sm:col-span-3 md:col-span-1">
           <Input
             label="Show Date & Time"
             name="dateTime"

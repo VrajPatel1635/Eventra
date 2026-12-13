@@ -31,7 +31,7 @@ function SessionBootstrapScreen() {
   );
 }
 
-export function ProtectedRoute({ requireAdmin = false, children }) {
+export function ProtectedRoute({ requireAdmin = false, userOnly = false, children }) {
   const { isAuthenticated, isInitializing, user } = useAuth();
   const location = useLocation();
 
@@ -45,6 +45,10 @@ export function ProtectedRoute({ requireAdmin = false, children }) {
 
   if (requireAdmin && user?.role !== ROLES.ADMIN) {
     return <Navigate to="/events" replace />;
+  }
+
+  if (userOnly && user?.role === ROLES.ADMIN) {
+    return <Navigate to="/admin" replace />;
   }
 
   return children ?? <Outlet />;

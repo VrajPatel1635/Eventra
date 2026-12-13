@@ -21,7 +21,7 @@ export function Input({
   const messageId = error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined;
 
   return (
-    <div className={['flex flex-col gap-1.5', className].filter(Boolean).join(' ')}>
+    <div className={['min-w-0 flex flex-col gap-1.5', className].filter(Boolean).join(' ')}>
       {(label || labelAction) && (
         <div className="flex items-center justify-between gap-2">
           {label ? (
@@ -45,7 +45,7 @@ export function Input({
 
       <div
         className={[
-          'min-h-10 flex items-center rounded-md border bg-surface transition-[border-color,box-shadow] duration-150',
+          'min-w-0 min-h-10 flex items-center rounded-md border bg-surface transition-[border-color,box-shadow] duration-150',
           error
             ? 'border-danger focus-within:border-danger focus-within:ring-1 focus-within:ring-danger focus-within:shadow-xs'
             : 'border-field hover:border-ink/45 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent focus-within:shadow-xs',
@@ -65,7 +65,7 @@ export function Input({
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={messageId}
           className={[
-            'w-full bg-transparent px-3 py-2 text-sm text-ink placeholder:text-muted',
+            'min-w-0 w-full bg-transparent px-3 py-2 text-sm text-ink placeholder:text-muted',
             'focus:outline-none disabled:cursor-not-allowed',
             mono ? 'font-mono tabular-nums' : 'font-sans',
             prefix ? 'pl-2' : '',

@@ -10,6 +10,16 @@ const SIZE_CLASSES = {
 };
 
 const TICKET_EASE = [0.22, 1, 0.36, 1];
+const CLOSE_BUTTON_VARIANTS = {
+  rest: { scale: 1 },
+  hover: { scale: 1.06 },
+  tap: { scale: 0.92 },
+};
+const CLOSE_ICON_VARIANTS = {
+  rest: { rotate: 0 },
+  hover: { rotate: 90 },
+  tap: { rotate: 90 },
+};
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
@@ -139,18 +149,32 @@ export function Modal({
                 )}
               </div>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={onClose}
                 aria-label="Close modal"
+                initial="rest"
+                animate="rest"
+                whileHover={instant ? undefined : 'hover'}
+                whileTap={instant ? undefined : 'tap'}
+                variants={instant ? undefined : CLOSE_BUTTON_VARIANTS}
+                transition={{ duration: instant ? 0 : 0.2, ease: TICKET_EASE }}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-rule bg-subtle text-secondary hover:border-field hover:text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+                <motion.span
+                  variants={instant ? undefined : CLOSE_ICON_VARIANTS}
+                  transition={{ duration: instant ? 0 : 0.22, ease: TICKET_EASE }}
+                  className="inline-flex items-center justify-center"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </motion.span>
+              </motion.button>
             </div>
 
-            <div className="ticket-divider flex-1 min-h-0 overflow-y-auto px-6 py-5">
-              {children}
+            <div className="ticket-divider flex-1 min-h-0 flex flex-col">
+              <div className="px-6 py-5 max-h-[70vh] flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+                {children}
+              </div>
             </div>
 
             {footer && (

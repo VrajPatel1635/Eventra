@@ -1,20 +1,63 @@
-import { CalendarDays, LogOut, Menu, Shield, Ticket, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { CalendarDays, Menu, Shield, Ticket, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { Badge } from '../ui/Badge.jsx';
-import { Button } from '../ui/Button.jsx';
 import { BrandLogo } from './BrandLogo.jsx';
+import { SignOutButton } from './SignOutButton.jsx';
 import { ThemeToggle } from './ThemeToggle.jsx';
+
+const NAV_EASE = [0.22, 1, 0.36, 1];
+
+function MobileMenuToggle({ isOpen, onClick }) {
+  const prefersReducedMotion = useReducedMotion();
+  const instant = Boolean(prefersReducedMotion);
+
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      aria-expanded={isOpen}
+      aria-label={isOpen ? 'Close navigation menu' : 'Open navigation menu'}
+      whileHover={instant ? undefined : { scale: 1.05 }}
+      whileTap={instant ? undefined : { scale: 0.92 }}
+      transition={{ duration: instant ? 0 : 0.18, ease: NAV_EASE }}
+      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-field bg-surface text-ink hover:bg-subtle md:hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        {isOpen ? (
+          <motion.span
+            key="close-menu"
+            initial={instant ? false : { opacity: 0, rotate: -90, scale: 0.8 }}
+            animate={{ opacity: 1, rotate: 0, scale: 1 }}
+            exit={instant ? { opacity: 0 } : { opacity: 0, rotate: 90, scale: 0.8 }}
+            transition={{ duration: instant ? 0 : 0.16, ease: NAV_EASE }}
+            className="inline-flex items-center justify-center"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </motion.span>
+        ) : (
+          <motion.span
+            key="open-menu"
+            initial={instant ? false : { opacity: 0, rotate: 90, scale: 0.8 }}
+            animate={{ opacity: 1, rotate: 0, scale: 1 }}
+            exit={instant ? { opacity: 0 } : { opacity: 0, rotate: -90, scale: 0.8 }}
+            transition={{ duration: instant ? 0 : 0.16, ease: NAV_EASE }}
+            className="inline-flex items-center justify-center"
+          >
+            <Menu className="h-4 w-4" aria-hidden="true" />
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </motion.button>
+  );
+}
 
 const buildNavItems = (isAdmin) =>
   isAdmin
-    ? [
-        { to: '/admin', label: 'Admin Console', icon: Shield },
-        { to: '/events', label: 'Public Schedule', icon: CalendarDays },
-        { to: '/bookings', label: 'My Bookings', icon: Ticket },
-      ]
+    ? [{ to: '/admin', label: 'Admin Console', icon: Shield }]
     : [
         { to: '/events', label: 'Events', icon: CalendarDays },
         { to: '/bookings', label: 'My Bookings', icon: Ticket },
@@ -80,30 +123,17 @@ export function Navbar() {
 
             <ThemeToggle />
 
-            <Button
-              variant="ghost"
+            <SignOutButton
               size="sm"
               loading={isLoggingOut}
               onClick={handleLogout}
               className="hidden sm:inline-flex"
-            >
-              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Sign out</span>
-            </Button>
+            />
 
-            <button
-              type="button"
+            <MobileMenuToggle
+              isOpen={mobileMenuOpen}
               onClick={() => setMobileMenuOpen((open) => !open)}
-              aria-expanded={mobileMenuOpen}
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-field bg-surface text-ink hover:bg-subtle md:hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              {mobileMenuOpen ? (
-                <X className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Menu className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
+            />
           </div>
         </div>
 
@@ -131,17 +161,13 @@ export function Navbar() {
             </nav>
 
             <div className="pt-1 border-t border-rule">
-              <Button
-                variant="ghost"
+              <SignOutButton
                 size="sm"
                 fullWidth
                 loading={isLoggingOut}
                 onClick={handleLogout}
                 className="justify-start"
-              >
-                <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Sign out</span>
-              </Button>
+              />
             </div>
           </div>
         )}
