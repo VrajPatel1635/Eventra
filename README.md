@@ -3,6 +3,7 @@
 Eventra is a full-stack event ticketing and box-office management platform built with strict Test-Driven Development (TDD) on Node.js, Express 5, MongoDB Atlas, and a React + Tailwind CSS v4 frontend priced in **INR (`₹` / `en-IN`)**.
 
 ## Table of Contents
+- [Live Deployment](#live-deployment)
 - [Key Features](#key-features)
 - [Architecture & Key Engineering Decisions](#architecture--key-engineering-decisions)
 - [REST API Endpoints](#rest-api-endpoints)
@@ -11,6 +12,18 @@ Eventra is a full-stack event ticketing and box-office management platform built
 - [Screenshots](#screenshots)
 - [My Contributions & Engineering Impact](#my-contributions--engineering-impact)
 - [My AI Usage](#my-ai-usage)
+
+---
+
+## Live Deployment
+
+| Service | Platform | Live URL |
+| --- | --- | --- |
+| **Frontend Web App** | Vercel | https://eventra-ticket.vercel.app |
+| **Backend REST API** | Render | https://eventra-ewjv.onrender.com |
+| **Health Check** | Render | https://eventra-ewjv.onrender.com/api/health |
+
+> **Cold-Start Note:** The backend runs on Render's free tier, so the first request after idle periods may take ~30–50 seconds while the server wakes up. Frontend `/api/*` requests are proxied through Vercel so refresh-token `httpOnly` cookies stay first-party across browsers.
 
 ---
 
